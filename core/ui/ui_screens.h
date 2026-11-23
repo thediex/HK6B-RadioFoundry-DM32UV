@@ -93,21 +93,21 @@ typedef struct {
 #if CONFIG_NXDN
 #define UI_NXDN_HISTORY_MAX 3
 typedef struct {
-	uint32_t ms;
-	uint16_t src, dst;
-	char alias[15];
-	bool unit;
+    uint32_t ms;
+    uint16_t src, dst;
+    char alias[15];
+    bool unit;
 } ui_nxdn_heard_t;
 #endif
 
 // What the screens show besides the radio view; owned by the UI (ui_app.c)
 typedef struct {
-	uint32_t now_ms;
+    uint32_t now_ms;
 #if CONFIG_NXDN
-	ui_nxdn_heard_t nxdn_history[UI_NXDN_HISTORY_MAX];
-	uint8_t nxdn_history_count;
+    ui_nxdn_heard_t nxdn_history[UI_NXDN_HISTORY_MAX];
+    uint8_t nxdn_history_count;
 #endif
-	uint8_t battery_pct;
+    uint8_t battery_pct;
 	bool no_battery;		// the radio has no battery: no icon, percentage or battery pages (board_has_battery)
 	bool dmr_off;			// the DMR channel's modem has been off a while (ui_app.c), not just a moment
 	bool entry;			// VFO frequency entry in progress

@@ -3455,7 +3455,17 @@ static bool run_token(char *t, char *err, size_t len)
 	}
 #endif
 #if CONFIG_NXDN
-	if (strcmp(t, "nxdnrx") == 0) {
+	if (strcmp(t, "nxdnalias") == 0) {
+    if (arg == NULL || !(view.nxdn.flags & RADIO_NXDN_RX)) {
+        snprintf(err, len, "bad nxdnalias");
+        return false;
+    }
+    snprintf(view.nxdn.lab_alias, sizeof view.nxdn.lab_alias, "%s", arg);
+    changed();
+    advance(300);
+    return true;
+}
+if (strcmp(t, "nxdnrx") == 0) {
 		unsigned src = 0, dst = 0;
 		char kind = 'g';
 		if (arg == NULL || sscanf(arg, "%u,%u,%c", &src, &dst, &kind) < 2) {
@@ -3467,6 +3477,7 @@ static bool run_token(char *t, char *err, size_t len)
 			(kind == 'e' ? 0 : RADIO_NXDN_PLAYED));
 		view.nxdn.src = (uint16_t)src;
 		view.nxdn.dst = (uint16_t)dst;
+                view.nxdn.lab_alias[0] = '\0';
 		view.state = RS_RX;
 		view.rssi_dbm = -84;
 		changed();
@@ -3520,7 +3531,17 @@ static bool run_token(char *t, char *err, size_t len)
 		return true;
 	}
 #endif
-	if (strcmp(t, "fmrx") == 0) {		// an FM signal opens the squelch; fmrxend closes it
+	#if CONFIG_NXDN
+    if (strcmp(t, "nxdnrxend") == 0) {
+        view.nxdn.flags &= (uint8_t)~(RADIO_NXDN_RX | RADIO_NXDN_PLAYED | RADIO_NXDN_ENC);
+        view.state = RS_IDLE;
+        view.last_rx_ms = now_ms;
+        changed();
+        advance(200);
+        return true;
+    }
+#endif
+if (strcmp(t, "fmrx") == 0) {		// an FM signal opens the squelch; fmrxend closes it
 		view.state = RS_RX;
 		view.rssi_dbm = -84;
 		changed();

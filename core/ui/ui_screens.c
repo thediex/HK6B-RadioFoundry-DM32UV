@@ -2205,18 +2205,35 @@ static void air_call_line(const air_call_t *c, const font_t *f, int y)
 }
 
 // Only a played call gets the expanded card. The original warnings and compact layout remain unchanged.
+#if CONFIG_NXDN
+// Reserve one last-heard row only when the remaining card fits its compact layout.
+// Keep the footer decision identical for allocation and drawing.
+static int hk6b_nxdn_footer(const radio_view_t *v, const ui_state_t *s)
+{
+    const ui_layout_t *L = &ui_layout;
+    if (v->ch.mode != RADIO_MODE_NXDN || s->nxdn_history_count < 2 ||
+        !hk6b_home_cards())
+        return 0;
+    int remaining = L->activity_h - 4 - L->small->h;
+    if (remaining < L->medium->h + L->small->h + 6)
+        return 0;
+    return L->small->h;
+}
+#endif
+
+
 static bool hk6b_air_card(const radio_view_t *v, const ui_state_t *s, const air_call_t *c)
 {
 	const ui_layout_t *L = &ui_layout;
+	(void)s;
 	const font_t *sm = L->small, *md = L->medium, *lg = L->large;
 	const int pad = 6, x = pad, w = gfx_width() - 2 * pad;
-	int footer = 0;
+    int footer = 0;
 #if CONFIG_NXDN
-	if (v->ch.mode == RADIO_MODE_NXDN && s->nxdn_history_count > 1 &&
-	    L->activity_h >= 5 * L->small->h + L->large->h + L->medium->h + 16)
-		footer = 2 * L->small->h;
+    footer = hk6b_nxdn_footer(v, s);
 #endif
-	const int h = L->activity_h - 4 - footer;
+
+    const int h = L->activity_h - 4 - footer;
 	if (!hk6b_home_cards() || !c->played)
 		return false;
 	// Compact card: the actual usable area varies with font size and bezel insets.
@@ -2304,32 +2321,37 @@ static bool hk6b_air_card(const radio_view_t *v, const ui_state_t *s, const air_
 #endif
 
 #if CONFIG_NXDN
-// Single-channel, RAM-only last heard. In-call footer skips the active speaker.
+// Show previous speakers below the live call, or the newest history when idle.
 static void hk6b_nxdn_history(const ui_state_t *s, int y, int height, bool active)
 {
-	const font_t *f = ui_layout.small;
-	unsigned start = active ? 1u : 0u;
-	unsigned count = s->nxdn_history_count;
-	int rows = height / f->h;
-	char line[72], fit[48];
-	for (int i = 0; i < rows && start + (unsigned)i < count; i++) {
-		const ui_nxdn_heard_t *e = &s->nxdn_history[start + (unsigned)i];
-		sbuf_t b;
-		sb_init(&b, line, sizeof line);
-		sb_str(&b, e->alias[0] ? e->alias : "ID ");
-		if (!e->alias[0])
-			sb_u32(&b, e->src, 1);
-		sb_str(&b, e->unit ? " ID " : " TG ");
-		sb_u32(&b, e->dst, 1);
-		sb_str(&b, "  ");
-		sb_age(&b, s->now_ms - e->ms);
-		gfx_text_fit(f, line, gfx_width() - 6, fit, sizeof fit);
-		gfx_text(f, 3, y + i * f->h, fit, i == 0 ? ui_col.fg : ui_col.dim);
-	}
-	if (!active && !count)
-		gfx_text_fit(f, TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"), gfx_width(), fit, sizeof fit);
-	if (!active && !count)
-		gfx_text(f, 3, y, fit, ui_col.dim);
+    const font_t *f = ui_layout.small;
+    unsigned start = active ? 1u : 0u;
+    unsigned count = s->nxdn_history_count;
+    int rows = height / f->h;
+    char line[72], fit[48];
+    if (!active && !count) {
+        gfx_text_fit(f, TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"),
+            gfx_width(), fit, sizeof fit);
+        gfx_text(f, 3, y, fit, ui_col.dim);
+        return;
+    }
+    for (int i = 0; i < rows && start + (unsigned)i < count; i++) {
+        const ui_nxdn_heard_t *e = &s->nxdn_history[start + (unsigned)i];
+        sbuf_t b;
+        sb_init(&b, line, sizeof line);
+        if (e->alias[0])
+            sb_str(&b, e->alias);
+        else {
+            sb_str(&b, "ID ");
+            sb_u32(&b, e->src, 1);
+        }
+        sb_str(&b, e->unit ? " ID " : " TG ");
+        sb_u32(&b, e->dst, 1);
+        sb_str(&b, "  ");
+        sb_age(&b, s->now_ms - e->ms);
+        gfx_text_fit(f, line, gfx_width() - 6, fit, sizeof fit);
+        gfx_text(f, 3, y + i * f->h, fit, i == 0 ? ui_col.fg : ui_col.dim);
+    }
 }
 #endif
 
@@ -2354,15 +2376,15 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 #if CONFIG_AIR
 		air_call_t ac;
 		bool air_rx = air_call(v, &ac);
-		if (air_rx && hk6b_air_card(v, s, &ac)) {
+        if (air_rx && hk6b_air_card(v, s, &ac)) {
 #if CONFIG_NXDN
-			if (v->ch.mode == RADIO_MODE_NXDN && s->nxdn_history_count > 1 &&
-			    L->activity_h >= 5 * L->small->h + L->large->h + L->medium->h + 16)
-				hk6b_nxdn_history(s, L->activity_y + L->activity_h -
-					2 * sm->h, 2 * sm->h, true);
+            if (hk6b_nxdn_footer(v, s))
+                hk6b_nxdn_history(s, L->activity_y + L->activity_h -
+                    sm->h, sm->h, true);
+
 #endif
-			break;
-		}
+            break;
+        }
 		if (!two && air_rx) {
 			air_call_line(&ac, sm, y);	// one line: who calls says more than the meter
 			break;
@@ -2449,13 +2471,13 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 		}
 #endif
 #if CONFIG_NXDN
-		if (v->ch.mode == RADIO_MODE_NXDN) {
-			hk6b_nxdn_history(s, y, L->activity_h, false);
-			break;
-		}
+        if (v->ch.mode == RADIO_MODE_NXDN) {
+            hk6b_nxdn_history(s, y, L->activity_h, false);
+            break;
+        }
 #endif
 #if CONFIG_DMR
-		if (v->ch.mode == RADIO_MODE_DMR && v->dmr.active) {
+        if (v->ch.mode == RADIO_MODE_DMR && v->dmr.active) {
 			draw_last_heard(v, s, y);	// hear all shows as "All" in the chips and in the hint
 			break;
 		}
