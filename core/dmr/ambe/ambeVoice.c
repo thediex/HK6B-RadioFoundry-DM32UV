@@ -64,6 +64,7 @@ static bool cb_mixing;
 // one block (hal_vocoder_t), so a decode then would cost the transmission its encoder. A call heard meanwhile plays as
 // silence, and the decoder starts fresh once the transmission is over (cb_dec_fresh)
 static bool cb_tx_on, cb_dec_fresh;
+static uint16_t rx_gain_q8 = 256;	// 256 = unity; reset on leaving the digital voice mode
 static uint16_t mic_gain_q8 = 256;	// ambeVoiceSetMicGain: the mic samples times this / 256 before encoding
 static bool test_signal;		// ambeVoiceSetTestSignal
 
@@ -330,6 +331,13 @@ static void decode(const uint8_t bits[VOCODER_BITS], int16_t *spk)
 		voc->reset();
 	}
 	voc->decode(bits, spk);
+	uint16_t g = LOAD(rx_gain_q8);
+	if (g != 256) {
+		for (int i = 0; i < AUDIO_BLOCK_SAMPLES; i++) {
+			int32_t v = ((int32_t)spk[i] * g) / 256;
+			spk[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+		}
+	}
 }
 
 static void conceal(int16_t *spk)
@@ -641,6 +649,11 @@ void ambeVoiceAudioBlock(const int16_t *mic, int16_t *spk, void *ctx)
 
 // --- set-up ---
 
+void ambeVoiceSetRxGainQ8(uint16_t gain)
+{
+	STORE(rx_gain_q8, gain > 512 ? 512 : gain);
+}
+
 // 2 dB per step around step 5 (unity): -10 dB .. +10 dB, Q8
 void ambeVoiceSetMicGain(uint8_t step)
 {
@@ -702,6 +715,7 @@ void ambeVoiceStop(void)
 		}
 	}
 	streaming = false;
+	STORE(rx_gain_q8, 256);
 }
 
 void ambeVoiceStart(void)

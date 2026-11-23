@@ -399,6 +399,105 @@ static void testCalls(void)
 	      "9600: starts %u voice %u facch fails %u", got.starts, got.voice, st.facch_fail);
 }
 
+// The normal frame callback, fed only with synthetic bench data. Both FACCH
+// copies are present, so the test exercises the actual outer FEC and dedup.
+static void lab_frame(nxdn_call_rx_t *c, const uint8_t *message, uint8_t ran)
+{
+	uint8_t hard[NXDN_FRAME_BYTES] = {0};
+	uint8_t sacch[NXDN_SACCH_BYTES] = { NXDN_SR(3, ran), 0, 0, 0 };
+	nxdn_rx_frame_t f = { .lich = NXDN_LICH(NXDN_RF_RDCH, NXDN_USC_SACCH_NS, NXDN_STEAL_BOTH, NXDN_DIR_INBOUND),
+	                     .hard = hard, .rssi_dbm = -60 };
+	nxdn_frame_begin(hard, (uint8_t)f.lich);
+	nxdn_sacch_put(hard, sacch);
+	nxdn_facch1_put(hard, 0, message);
+	nxdn_facch1_put(hard, 1, message);
+	f.sacch_errs = (int8_t)nxdn_sacch_get(hard, NULL, &c->rx.work, f.sacch);
+	c->rx.frame(&f, c->rx.ctx);
+}
+
+static void testLabAlias(void)
+{
+	nxdn_call_rx_t c;
+	nxdn_vcall_t v = { NXDN_MSG_VCALL, 0, NXDN_CALL_GROUP, NXDN_VOICE_9600_EHR, 101, 100, NXDN_CIPHER_NONE, 0 };
+	uint8_t m[NXDN_FACCH1_BYTES];
+	// Synthetic payloads: the final two bytes are invented, not a proven CRC.
+	const uint8_t a[10] = {0x3f,0x68,0x82,0x04,0x13,'H','K','6','B',0};
+	const uint8_t b[10] = {0x3f,0x68,0x82,0x04,0x23,'-','L','A','B',0};
+	const uint8_t d[10] = {0x3f,0x68,0x82,0x04,0x33,' ',' ',0x55,0xaa,0};
+	memset(&got, 0, sizeof got);
+	nxdn_call_rx_init(&c, 1, &sink, NULL);
+	c.alias_group = 100;
+	nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,a,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "missing block rejected");
+	lab_frame(&c,a,1); lab_frame(&c,b,1);
+	CHECK(!c.call.lab_alias[0], "partial does not publish");
+	lab_frame(&c,d,1);
+	CHECK(strcmp(c.call.lab_alias,"HK6B-LAB")==0, "complete clear lab name");
+	CHECK(strcmp(got.call.lab_alias,"HK6B-LAB")==0, "name reaches call update");
+	v.src=102; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	CHECK(!c.call.lab_alias[0], "new caller clears name");
+	lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "no cross caller assembly");
+	lab_frame(&c,a,1); lab_frame(&c,b,2); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "other RAN ignored");
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(c.call.lab_alias[0], "second bench caller accepted");
+	memset(m,0,sizeof m); m[0]=NXDN_MSG_TX_REL; lab_frame(&c,m,1);
+	CHECK(!c.call.lab_alias[0] && !c.active, "release clears alias");
+	v.cipher=NXDN_CIPHER_SCRAMBLE; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "protected call without configured key rejected");
+	v.cipher=NXDN_CIPHER_NONE; v.src=103; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(c.call.lab_alias[0], "changed caller in selected group accepted");
+	v.src=101; v.dst=200; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "non-selected group rejected");
+	v.dst=100; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	for (unsigned i=0;i<256;i++) {
+		unsigned part=i>>4, total=i&15;
+		if (part && total && total<=4 && part<=total) continue;
+		memcpy(m,a,sizeof m); m[4]=(uint8_t)i; lab_frame(&c,m,1);
+	}
+	CHECK(!c.call.lab_alias[0], "malformed controls do not publish");
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(c.call.lab_alias[0], "recovery after malformed controls");
+	c.rx.lost(c.rx.ctx);
+	CHECK(!c.call.lab_alias[0] && !c.active, "signal loss clears alias");
+	c.alias_group=0; nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "no configured group disables OAA");
+	c.rx.lost(c.rx.ctx); c.alias_group=100; c.rx.ran=NXDN_RAN_ANY;
+	lab_frame(&c,m,1); lab_frame(&c,a,1); lab_frame(&c,b,1); lab_frame(&c,d,1);
+	CHECK(!c.call.lab_alias[0], "wildcard RAN disables OAA");
+	c.rx.lost(c.rx.ctx); c.rx.ran=1;
+	// Four-block, zero-padded short name, as permitted by the format; test data invented.
+	const uint8_t z1[10]={0x3f,0x68,0x82,0x04,0x14,'L','A','B','-',0};
+	const uint8_t z2[10]={0x3f,0x68,0x82,0x04,0x24,'1','2','3',0,0};
+	const uint8_t z3[10]={0x3f,0x68,0x82,0x04,0x34,0,0,0,0,0};
+	const uint8_t z4[10]={0x3f,0x68,0x82,0x04,0x44,0,0,0x12,0x34,0};
+	nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	lab_frame(&c,z1,1); lab_frame(&c,z2,1); lab_frame(&c,z3,1); lab_frame(&c,z4,1);
+	CHECK(strcmp(c.call.lab_alias,"LAB-123")==0, "zero padded four-block name");
+#if CONFIG_NXDN_SCRAMBLER
+	// Synthetic key presence, not a real key or a test of voice decryption.
+	c.rx.lost(c.rx.ctx); v.cipher=NXDN_CIPHER_SCRAMBLE;
+	nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	c.scramble_key=1;
+	lab_frame(&c,z1,1); lab_frame(&c,z2,1); lab_frame(&c,z3,1); lab_frame(&c,z4,1);
+	CHECK(strcmp(c.call.lab_alias,"LAB-123")==0, "selected synthetic configured call OAA");
+	c.rx.lost(c.rx.ctx); c.scramble_key=0;
+	lab_frame(&c,m,1); lab_frame(&c,z1,1); lab_frame(&c,z2,1); lab_frame(&c,z3,1); lab_frame(&c,z4,1);
+	CHECK(!c.call.lab_alias[0], "key unavailable rejects OAA");
+	c.rx.lost(c.rx.ctx); v.cipher=NXDN_CIPHER_AES;
+	nxdn_vcall_build(&v,m,sizeof m); lab_frame(&c,m,1);
+	c.scramble_key=1;
+	lab_frame(&c,z1,1); lab_frame(&c,z2,1); lab_frame(&c,z3,1); lab_frame(&c,z4,1);
+	CHECK(!c.call.lab_alias[0], "unsupported privacy rejected");
+#endif
+}
+
 int main(void)
 {
 	testScrambler();
@@ -408,6 +507,7 @@ int main(void)
 	testVch();
 	testMessages();
 	testCalls();
+	testLabAlias();
 	printf("nxdnTest: %d checks, %d failed\n", checks, failures);
 	return failures ? 1 : 0;
 }

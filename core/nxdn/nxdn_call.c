@@ -25,9 +25,70 @@ static void bit_put(uint8_t *p, uint16_t i, uint8_t b)
 }
 
 // ── Receive ──
+// Live OAA for the selected group only, received on the ordinary signaling path.
+// No cache, log, TX, key resolution or decryption changes.
+static void lab_alias_reset(nxdn_call_rx_t *c)
+{
+	c->lab_alias_next = c->lab_alias_total = 0;
+	memset(c->lab_alias_bytes, 0, sizeof c->lab_alias_bytes);
+	memset(c->call.lab_alias, 0, sizeof c->call.lab_alias);
+}
+
+static void lab_alias_fragment(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, const uint8_t *m)
+{
+	const nxdn_vcall_t *v = &c->call.vcall;
+	// The existing engine must already have selected this call; OAA itself is clear signaling.
+	// Never resolve a key here, change privacy, or accept an all-RAN/all-group channel.
+	if (!c->active || !c->call.have_vcall || c->call.iv || !v->src ||
+	    v->call_type != NXDN_CALL_GROUP || !c->alias_group || v->dst != c->alias_group ||
+	    c->rx.ran == NXDN_RAN_ANY || c->call.ran != c->rx.ran ||
+	    f->sacch_errs < 0 || NXDN_SR_RAN(f->sacch[0]) != c->call.ran ||
+	    (v->cipher != NXDN_CIPHER_NONE &&
+	     !(CONFIG_NXDN_SCRAMBLER && v->cipher == NXDN_CIPHER_SCRAMBLE && c->scramble_key)))
+		return;
+	// Only the ASCII short-name variant, from a CRC-accepted outer SACCH/FACCH.
+	// The proprietary inner trailer is not verified in this experimental build.
+	if (m[0] != 0x3f || m[1] != 0x68 || m[2] != 0x82 || m[3] != 0x04)
+		return;
+	uint8_t part = m[4] >> 4, total = m[4] & 15u;
+	if (!part || !total || total > 4 || part > total) {
+		c->lab_alias_next = c->lab_alias_total = 0;
+		return;
+	}
+	if (part == 1) {
+		c->lab_alias_next = 1;
+		c->lab_alias_total = total;
+	}
+	if (part != c->lab_alias_next || total != c->lab_alias_total) {
+		c->lab_alias_next = c->lab_alias_total = 0;
+		return;
+	}
+	memcpy(c->lab_alias_bytes + 4u * (part - 1u), m + 5, 4);
+	c->lab_alias_next++;
+	if (part != total)
+		return;
+	c->lab_alias_next = c->lab_alias_total = 0;
+	size_t len = 4u * total - 2u;
+	while (len && (c->lab_alias_bytes[len - 1] == ' ' || c->lab_alias_bytes[len - 1] == 0))
+		len--;
+	if (!len)
+		return;
+	for (size_t i = 0; i < len; i++)
+		if (c->lab_alias_bytes[i] < 32 || c->lab_alias_bytes[i] > 126)
+			return;
+	char name[sizeof c->call.lab_alias] = {0};
+	memcpy(name, c->lab_alias_bytes, len);
+	if (memcmp(name, c->call.lab_alias, sizeof name) != 0) {
+		memcpy(c->call.lab_alias, name, sizeof name);
+		if (c->sink->update)
+			c->sink->update(&c->call, c->ctx);
+	}
+}
+
 static void call_start(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, bool late)
 {
 	memset(&c->call, 0, sizeof c->call);
+	lab_alias_reset(c);
 	c->call.late = late;
 	c->call.ran = f->sacch_errs >= 0 ? NXDN_SR_RAN(f->sacch[0]) : c->rx.ran;
 	c->call.rssi_dbm = f->rssi_dbm;
@@ -41,6 +102,7 @@ static void call_end(nxdn_call_rx_t *c)
 {
 	c->sf_parts = 0;
 	c->sf_next = -1;
+	lab_alias_reset(c);
 	if (!c->active)
 		return;
 	c->active = false;
@@ -75,6 +137,7 @@ static void on_msg(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, const uint8_t *m
 		if (!c->active)
 			call_start(c, f, !head);
 		if (!c->call.have_vcall || memcmp(&v, &c->call.vcall, sizeof v)) {
+			lab_alias_reset(c);
 			c->call.vcall = v;
 			c->call.have_vcall = true;
 			if (c->sink->update)
@@ -84,10 +147,14 @@ static void on_msg(nxdn_call_rx_t *c, const nxdn_rx_frame_t *f, const uint8_t *m
 	case NXDN_MSG_VCALL_IV:
 		// DES and AES calls send it (TS 1-B 4.1.5): the call is encrypted whatever else is lost
 		if (c->active && !c->call.iv) {
+			lab_alias_reset(c);
 			c->call.iv = true;
 			if (c->sink->update)
 				c->sink->update(&c->call, c->ctx);
 		}
+		break;
+	case 0x3f:
+		lab_alias_fragment(c, f, msg);
 		break;
 	case NXDN_MSG_TX_REL:
 		call_end(c);
@@ -150,6 +217,8 @@ static void on_frame(const nxdn_rx_frame_t *f, void *ctx)
 		}
 	}
 	// FACCH1 in the halves the LICH names; an idle FACCH1 frame carries nothing (TS 1-B 4.1.2.1)
+	uint8_t lab_first[NXDN_FACCH1_BYTES];
+	bool lab_first_valid = false;
 	for (uint8_t h = 0; h < 2; h++) {
 		int errs;
 
@@ -164,6 +233,14 @@ static void on_frame(const nxdn_rx_frame_t *f, void *ctx)
 		}
 		c->stats.fec_bits += (uint32_t)errs;
 		// (both halves are read: an encrypted call's header carries its VCALL_IV in the second, TS 1-B 4.1.5)
+		if (msg[0] == 0x3f) {
+			if (h == 1 && lab_first_valid && memcmp(lab_first, msg, sizeof lab_first) == 0)
+				continue;
+			if (h == 0) {
+				memcpy(lab_first, msg, sizeof lab_first);
+				lab_first_valid = true;
+			}
+		}
 		on_msg(c, f, msg, !sf);
 	}
 	// Voice in the halves not taken

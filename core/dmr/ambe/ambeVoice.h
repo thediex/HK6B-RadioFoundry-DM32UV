@@ -87,6 +87,9 @@ void ambeVoiceSetMixer(ambe_voice_mixer_t mixer);
 // board delivers it (the samples are scaled, with saturation, before the vocoder). Any task. Set through
 // radio_set_mic_gain (radio/mic_gain.h), which keeps it at 5 when the board applies the gain itself
 void ambeVoiceSetMicGain(uint8_t step);
+// Receive-only PCM gain before mixing tones: Q8, 256 unity, 512 (+6.02 dB) maximum. Saturates at int16 limits.
+// Reset to unity by ambeVoiceStop(). Radio task; set before starting the voice mode.
+void ambeVoiceSetRxGainQ8(uint16_t gain);
 // Test signal for DMR transmissions (the debug link's RADIO op 33, RAM only): on, the encoder gets a generated tone
 // that changes pitch every 60 ms in place of the mic, so an over carries known, varying audio whatever the mic hears
 // (the HIL audio smoke test). Any task

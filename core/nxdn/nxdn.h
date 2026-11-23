@@ -183,6 +183,7 @@ typedef struct {
 	bool iv;		// a VCALL_IV was seen (DES or AES)
 	nxdn_vcall_t vcall;
 	int16_t rssi_dbm;
+	char lab_alias[15]; // live selected-channel OAA, ASCII, NUL terminated
 } nxdn_call_t;
 
 typedef struct {
@@ -209,6 +210,9 @@ typedef struct {
 	uint8_t sf[NXDN_SACCH_MSG_BYTES];
 	uint8_t sf_parts;		// bit k: part k is in
 	int8_t sf_next;			// the part expected next, -1 none
+	uint8_t lab_alias_bytes[16];
+	uint8_t lab_alias_next, lab_alias_total;
+	uint16_t alias_group; // explicit configured group; 0 disables OAA
 	uint16_t scramble_key;		// zero disables NXDN scramble decryption
 	nxdn_call_stats_t stats;
 } nxdn_call_rx_t;

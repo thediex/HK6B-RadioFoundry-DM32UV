@@ -226,6 +226,7 @@ bool radio_nxdn_begin(const channel_t *ch, uint16_t number)
 		stats.begin_fails++;
 		return false;
 	}
+	ambeVoiceSetRxGainQ8(512);	// +6 dB for NXDN only; Stop restores unity
 	ambeVoiceStart();	// before the engine: its first call may come at once
 	if (!nxdn_engine_begin(eng, board.air, &cfg, &voice_hooks, NULL)) {
 		ambeVoiceStop();
@@ -351,6 +352,7 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
 		n = *v;		// the last call heard stays
 		n.flags = 0;
 		n.tx = AIR_TX_IDLE;
+		memset(n.lab_alias, 0, sizeof n.lab_alias);
 	} else {
 		nxdn_engine_view(eng, &ev);
 		count(&ev);
@@ -372,6 +374,15 @@ bool radio_nxdn_poll(radio_nxdn_view_t *v)
 		n.src = ev.rx.have_vcall ? ev.rx.vcall.src : 0;
 		n.dst = ev.rx.have_vcall ? ev.rx.vcall.dst : 0;
 		n.emergency = ev.rx_active && ev.rx.have_vcall && (ev.rx.vcall.cc_opt & NXDN_CC_EMERGENCY) != 0;
+		if (ev.rx_active && ev.rx_played && ev.rx.have_vcall && !ev.rx.iv &&
+		    (ev.rx.vcall.cipher == NXDN_CIPHER_NONE ||
+		     (CONFIG_NXDN_SCRAMBLER && ev.rx.vcall.cipher == NXDN_CIPHER_SCRAMBLE && eng->rx.scramble_key)) &&
+		    eng->cfg.rx_ran != NXDN_RAN_ANY &&
+		    ev.rx.ran == eng->cfg.rx_ran && eng->cfg.tx_call_type == NXDN_CALL_GROUP &&
+		    ev.rx.vcall.call_type == NXDN_CALL_GROUP && ev.rx.vcall.dst == eng->cfg.tx_dst &&
+		    eng->cfg.tx_dst && eng->cfg.tx_dst != NXDN_ID_ALL &&
+		    (!eng->cfg.rx_gid || eng->cfg.rx_gid == eng->cfg.tx_dst))
+			memcpy(n.lab_alias, ev.rx.lab_alias, sizeof n.lab_alias);
 	}
 	settings_view(&n);
 	bool changed = memcmp(&n, v, sizeof(n)) != 0;

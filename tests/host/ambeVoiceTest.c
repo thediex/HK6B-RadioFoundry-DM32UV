@@ -30,6 +30,7 @@ static const hal_audio_t audio = { .start = fake_start, .stop = fake_stop, .spea
 // Vocoder: encode copies the low bit of the first 49 samples; decode writes the bits into samples 0..48 and a frame
 // marker into sample 159
 static int resets, decodes;
+static bool gain_test_samples;
 static bool fake_present(void) { return true; }
 static void fake_reset(void) { resets++; }
 static void fake_encode(const int16_t pcm[VOCODER_FRAME_SAMPLES], uint8_t bits[VOCODER_BITS])
@@ -44,6 +45,11 @@ static void fake_decode(const uint8_t bits[VOCODER_BITS], int16_t pcm[VOCODER_FR
 	for (int i = 0; i < VOCODER_BITS; i++)
 		pcm[i] = bits[i];
 	pcm[159] = 1000;
+	if (gain_test_samples) {
+		pcm[100] = 20000;
+		pcm[101] = -20000;
+		pcm[102] = -1234;
+	}
 }
 static const hal_vocoder_t vocoder = { fake_present, fake_reset, fake_encode, fake_decode, NULL, NULL, NULL, NULL, NULL };
 
@@ -191,6 +197,33 @@ static void testRx(void)
 	CHECK(resets == r0 + 1 && spkIs(bits[7]), "short call plays once ended, with a reset");
 	block();
 	CHECK(!speaker_on, "and ends");
+}
+
+static void testRxGain(void)
+{
+	const dmr_voice_sink_t *s = ambeVoiceSink();
+	uint8_t bits[49], frame[9];
+
+	gain_test_samples = true;
+	ambeVoiceSetRxGainQ8(512);
+	makeFrame(1, bits, frame);
+	s->begin(NULL, s->ctx);
+	for (int i = 0; i < 3; i++)
+		s->frame(frame, s->ctx);
+	block();
+	CHECK(spk[159] == 2000 && spk[102] == -2468, "RX gain doubles signed PCM");
+	CHECK(spk[100] == 32767 && spk[101] == -32768, "RX gain saturates both signs");
+	block();
+	block();
+	block();
+	CHECK(spk[159] == 2000, "concealed voice gets same gain");
+	ambeVoiceSetRxGainQ8(256);
+	s->frame(frame, s->ctx);
+	block();
+	CHECK(spk[159] == 1000 && spk[100] == 20000 && spk[101] == -20000, "unity restores original PCM");
+	s->end(s->ctx);
+	block();
+	gain_test_samples = false;
 }
 
 static void testTx(void)
@@ -737,13 +770,22 @@ int main(void)
 	testEncodeOptions();
 	testTxTone();
 	testRepeats();
+	testRxGain();
 #if CONFIG_VOICE_CAPTURE
 	testCapture();
 #endif
+	ambeVoiceSetRxGainQ8(512);
 	ambeVoiceStop();
 	CHECK(stops == 1 && !speaker_on, "stop");
 	ambeVoiceSink()->begin(NULL, NULL);
 	CHECK(starts == 2, "restarted after stop");
+	block(); // clear queued entries from the previous call before priming
+	uint8_t bits[49], frame[9];
+	makeFrame(1, bits, frame);
+	for (int i = 0; i < 3; i++)
+		ambeVoiceSink()->frame(frame, NULL);
+	block();
+	CHECK(spkIs(bits), "mode exit restored unity gain");
 	printf("# ambeVoiceTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");
 	return failures ? 1 : 0;
 }

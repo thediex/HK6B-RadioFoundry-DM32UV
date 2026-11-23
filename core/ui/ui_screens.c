@@ -1002,6 +1002,14 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 
 // --- Home ---
 
+// HK6B: keep the upstream layout on compact, monochrome and landscape displays.
+#if CONFIG_AIR || CONFIG_DUAL_WATCH
+static bool hk6b_home_cards(void)
+{
+	return gfx_bpp() > 1 && gfx_width() >= 220 && gfx_height() >= 260;
+}
+#endif
+
 // The frequency being typed on Home: MHz digits, then decimals, with blanks for the next digits.
 static void home_entry_text(const ui_state_t *s, char *buf, size_t len)
 {
@@ -2121,10 +2129,12 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 typedef struct {
 	bool played, enc, unit;
 	uint32_t src, dst;
+	const char *display_name; // Optional presentation-only name.
 } air_call_t;
 
 static bool air_call(const radio_view_t *v, air_call_t *c)
 {
+	c->display_name = NULL;
 #if CONFIG_P25
 	if (v->ch.mode == RADIO_MODE_P25 && (v->p25.flags & RADIO_P25_RX) != 0) {
 		const radio_p25_view_t *p = &v->p25;
@@ -2144,6 +2154,8 @@ static bool air_call(const radio_view_t *v, air_call_t *c)
 		c->unit = (n->flags & RADIO_NXDN_UNIT) != 0;
 		c->src = n->src;
 		c->dst = n->dst;
+		if (c->played && n->lab_alias[0])
+			c->display_name = n->lab_alias;
 		return true;
 	}
 #endif
@@ -2171,8 +2183,12 @@ static void air_call_line(const air_call_t *c, const font_t *f, int y)
 		if (c->enc)
 			sb_str(&b, "ENC ");
 		if (with_id) {
-			sb_str(&b, "ID ");
-			sb_u32(&b, c->src, 1);
+			if (c->display_name) {
+				sb_str(&b, c->display_name);
+			} else {
+				sb_str(&b, "ID ");
+				sb_u32(&b, c->src, 1);
+			}
 			sb_str(&b, " " GLYPH_ARROW " ");
 		}
 		if (c->unit) {
@@ -2186,6 +2202,98 @@ static void air_call_line(const air_call_t *c, const font_t *f, int y)
 	}
 	gfx_text_fit(f, buf, gfx_width(), fit, sizeof fit);
 	gfx_text(f, 0, y, fit, ui_col.rx);
+}
+
+// Only a played call gets the expanded card. The original warnings and compact layout remain unchanged.
+static bool hk6b_air_card(const radio_view_t *v, const air_call_t *c)
+{
+	const ui_layout_t *L = &ui_layout;
+	const font_t *sm = L->small, *md = L->medium, *lg = L->large;
+	const int pad = 6, x = pad, w = gfx_width() - 2 * pad;
+	const int h = L->activity_h - 4;
+	if (!hk6b_home_cards() || !c->played)
+		return false;
+	// Compact card: the actual usable area varies with font size and bezel insets.
+	if (h < 2 * pad + 3 * sm->h + lg->h + md->h + 8) {
+		if (h < md->h + sm->h + 6)
+			return false;
+		int yy = L->activity_y + 2;
+		char line[64], clipped[48];
+		sbuf_t b2;
+		gfx_rect(0, yy, gfx_width(), h, ui_col.rx);
+		sb_init(&b2, line, sizeof line);
+		if (c->display_name)
+			sb_str(&b2, c->display_name);
+		else if (c->src) {
+			sb_str(&b2, "ID ");
+			sb_u32(&b2, c->src, 1);
+		} else
+			sb_str(&b2, TR(STATE_RECEIVING, "Receiving"));
+		gfx_text_fit(md, line, w, clipped, sizeof clipped);
+		gfx_text(md, x, yy + 2, clipped, ui_col.rx);
+		sb_init(&b2, line, sizeof line);
+		if (c->enc) sb_str(&b2, "ENC ");
+		sb_str(&b2, c->unit ? "ID " : "TG ");
+		sb_u32(&b2, c->dst, 1);
+		gfx_text_fit(sm, line, w, clipped, sizeof clipped);
+		gfx_text(sm, x, yy + md->h + 4, clipped, ui_col.fg);
+		return true;
+	}
+	int y = L->activity_y + 2;
+	gfx_rect(0, y, gfx_width(), h, ui_col.rx);
+	// Distribute spare vertical space so the card fills a portrait display without crowding short ones.
+	int gap = (h - 2 * pad - 3 * sm->h - lg->h - md->h) / 4;
+	if (gap < 2)
+		gap = 2;
+	y += pad;
+	char buf[48], fit[48];
+	sbuf_t b;
+	int enc_w = c->enc ? gfx_text_width(sm, "ENC") + 2 * pad : 0;
+	if (c->enc)
+		gfx_pill(sm, x + w - enc_w, y, sm->h, "ENC", ui_col.pill_dark_fg, ui_col.warn);
+	gfx_text_fit(sm, TR(STATE_RECEIVING, "Receiving"), w - enc_w - (enc_w ? pad : 0), fit, sizeof fit);
+	gfx_text(sm, x, y, fit, ui_col.rx);
+	y += sm->h + gap;
+	sb_init(&b, buf, sizeof buf);
+	if (c->display_name) {
+		sb_str(&b, c->display_name);
+	} else if (c->src) {
+		sb_str(&b, "ID ");
+		sb_u32(&b, c->src, 1);
+	} else {
+		sb_str(&b, TR(STATE_RECEIVING, "Receiving"));
+	}
+	const font_t *f = gfx_text_width(lg, buf) <= w ? lg : md;
+	gfx_text_fit(f, buf, w, fit, sizeof fit);
+	gfx_text(f, x, y, fit, ui_col.fg);
+	y += lg->h + gap;
+	sb_init(&b, buf, sizeof buf);
+	if (c->display_name && c->src) {
+		sb_str(&b, "ID ");
+		sb_u32(&b, c->src, 1);
+		sb_str(&b, " / ");
+	}
+	sb_str(&b, c->unit ? TR(CALL_VALUE_PRIVATE_TO, "Private to ") : "TG ");
+	sb_u32(&b, c->dst, 1);
+	f = gfx_text_width(md, buf) <= w ? md : sm;
+	gfx_text_fit(f, buf, w, fit, sizeof fit);
+	gfx_text(f, x, y, fit, ui_col.fg);
+	y += md->h + gap;
+	// The receive frequency (not the transmit target) and signal, within the reserved card.
+	sb_init(&b, buf, sizeof buf);
+	sb_freq(&b, v->ch.rx_hz);
+	sb_str(&b, " MHz");
+	gfx_text_fit(sm, buf, w, fit, sizeof fit);
+	gfx_text(sm, x, y, fit, ui_col.dim);
+	y += sm->h + gap;
+	sb_init(&b, buf, sizeof buf);
+	sb_i32(&b, v->rssi_dbm);
+	sb_str(&b, " dBm");
+	int tw = gfx_text_width(sm, buf);
+	gfx_text(sm, x + w - tw, y, buf, ui_col.fg);
+	if (w > tw + sm->w)
+		draw_meter(x, y + sm->h / 4, w - tw - sm->w, sm->h / 2, v->rssi_dbm);
+	return true;
 }
 #endif
 
@@ -2210,6 +2318,8 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 #if CONFIG_AIR
 		air_call_t ac;
 		bool air_rx = air_call(v, &ac);
+		if (air_rx && hk6b_air_card(v, &ac))
+			break;
 		if (!two && air_rx) {
 			air_call_line(&ac, sm, y);	// one line: who calls says more than the meter
 			break;
@@ -2600,6 +2710,12 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 	// The tag: the pane's letter in a box as tall as the pane's text. Filled for the selected pane (red while it
 	// transmits), green while a call comes in on it, an outline otherwise (green while it is busy: p->busy)
 	int ty = y + pad, th = h - 2 * pad;
+	// Color accents in the existing padding: no change to pane geometry, hit targets or the A/B state.
+	if (hk6b_home_cards() && pad >= 2) {
+		color_t edge = tx ? ui_col.tx : rx ? ui_col.rx : sel ? ui_col.chnum : ui_col.line;
+		gfx_hline(0, y, w, edge);
+		gfx_hline(0, y + h - 1, w, edge);
+	}
 	int tw = dual_tag_w(nf);
 	const char *letter = i ? "B" : "A";
 	color_t tbg = ui_col.bg, tfg = ui_col.dim;
@@ -2716,8 +2832,48 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 	sb_init(&b, buf, sizeof buf);
 	color_t c2 = fg;
 	if (rx) {
-		sb_str(&b, p->caller[0] ? p->caller : TR(STATE_RECEIVING, "Receiving"));
 		c2 = ui_col.rx;
+#if CONFIG_AIR
+		air_call_t ac;
+		// One receiver: only its active matching pane may use the current radio view.
+		// On two receivers, keep the upstream per-pane caller (never borrow another pane's metadata).
+		if (hk6b_home_cards() && !d->both && d->rx == i && v->state == RS_RX &&
+		    p->mode == v->ch.mode && p->rx_hz == v->ch.rx_hz && air_call(v, &ac) && ac.played) {
+			if (ac.enc)
+				sb_str(&b, "ENC ");
+			if (ac.display_name) {
+				sb_str(&b, ac.display_name);
+				sb_str(&b, " " GLYPH_ARROW " ");
+			} else if (ac.src) {
+				sb_str(&b, "ID ");
+				sb_u32(&b, ac.src, 1);
+				sb_str(&b, " " GLYPH_ARROW " ");
+			}
+			sb_str(&b, ac.unit ? "ID " : "TG ");
+			sb_u32(&b, ac.dst, 1);
+			// Prefer full IDs over spaces and labels on the narrower pane.
+			int avail = w - x0 - dual_pill_w("RX") - sm->w / 2 - 1;
+			if (gfx_text_width(tf, buf) > avail)
+				tf = sm;
+			if (gfx_text_width(tf, buf) > avail) {
+				sb_init(&b, buf, sizeof buf);
+				if (ac.enc)
+					sb_str(&b, "ENC ");
+				if (ac.display_name) {
+					sb_str(&b, ac.display_name);
+					sb_str(&b, GLYPH_ARROW);
+				} else if (ac.src) {
+					sb_u32(&b, ac.src, 1);
+					sb_str(&b, GLYPH_ARROW);
+				}
+				sb_str(&b, ac.unit ? "ID" : "TG");
+				sb_u32(&b, ac.dst, 1);
+				if (gfx_text_width(tf, buf) > avail)
+					tf = L->tiny;
+			}
+		} else
+#endif
+			sb_str(&b, p->caller[0] ? p->caller : TR(STATE_RECEIVING, "Receiving"));
 	} else if (p->mode == RADIO_MODE_DMR) {
 		sb_str(&b, p->target[0] ? p->target : "DMR");
 		if (ft->detail == NULL && !p->vfo)
@@ -2755,7 +2911,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 	int r2 = w;
 	if (rx) {	// the RX pill at the right of the caller
 		r2 -= dual_pill_w("RX");
-		gfx_pill(sm, r2, y2 + (tf->h - pill_h + 1) / 2, pill_h, "RX", ui_col.pill_dark_fg, ui_col.rx);
+		gfx_pill(sm, r2, y2 + (ft->target->h - pill_h + 1) / 2, pill_h, "RX", ui_col.pill_dark_fg, ui_col.rx);
 		r2 -= sm->w / 2 + 1;
 	} else if (right[0]) {
 		int need = gfx_text_width(tf, buf) + sm->w;
@@ -2764,12 +2920,12 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 			r2 = nx - sm->w;
 	}
 	gfx_text_fit(tf, buf, r2 - x0, fit, sizeof fit);
-	gfx_text(tf, x0, y2, fit, c2);
+	gfx_text(tf, x0, y2 + (ft->target->h - tf->h) / 2, fit, c2);
 
 	// Row 3: the frequency and the chips, the zone at the right (B may be in another zone than A)
 	if (ft->detail != NULL) {
 		const font_t *df = ft->detail;
-		int y3 = y2 + tf->h;
+		int y3 = y2 + ft->target->h;
 		int r3 = w;
 		if (pill3) {
 			r3 -= dual_pill_w(word);
@@ -2908,8 +3064,11 @@ static void dual_activity(const radio_view_t *v, const ui_state_t *s, int y, int
 		}
 	}
 	// Then the calls heard, newest first, as many as fit
-	if (lines > 0 && d->calls == 0)
-		gfx_text(sm, 0, y, TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"), ui_col.dim);
+	if (lines > 0 && d->calls == 0) {
+		char fit[48];
+		gfx_text_fit(sm, TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"), w, fit, sizeof fit);
+		gfx_text(sm, 0, y, fit, ui_col.dim);
+	}
 	for (int k = 0; k < d->calls && k < lines; k++, y += sm->h)
 		dual_call(y, d->hist[k].pane, d->hist[k].caller, s->now_ms - d->hist[k].ms, k ? ui_col.dim : ui_col.fg);
 }

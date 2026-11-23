@@ -170,6 +170,15 @@ static void tx_fill(void *ctx)
 
 static const air_session_ops_t ops = { tx_fill, NULL };
 
+// Alias display is scoped to the configured group on a specific RAN, not monitoring mode.
+static uint16_t alias_group(const nxdn_engine_cfg_t *cfg)
+{
+	if (cfg->rx_ran == NXDN_RAN_ANY || cfg->tx_call_type != NXDN_CALL_GROUP ||
+	    !cfg->tx_dst || cfg->tx_dst == NXDN_ID_ALL || (cfg->rx_gid && cfg->rx_gid != cfg->tx_dst))
+		return 0;
+	return cfg->tx_dst;
+}
+
 bool nxdn_engine_begin(nxdn_engine_t *e, const hal_air_t *air, const nxdn_engine_cfg_t *cfg,
 		       const nxdn_engine_hooks_t *hooks, void *ctx)
 {
@@ -179,6 +188,7 @@ bool nxdn_engine_begin(nxdn_engine_t *e, const hal_air_t *air, const nxdn_engine
 	e->ctx = ctx;
 	e->mode = nxdn_engine_mode(cfg->rate9600);
 	nxdn_call_rx_init(&e->rx, cfg->rx_ran, &sink, e);
+	e->rx.alias_group = alias_group(cfg);
 	return air_session_open(&e->session, air, e->mode, &e->rx.rx, e->frame, e->soft, NXDN_FRAME_SYMS, &ops, e);
 }
 
@@ -199,6 +209,7 @@ void nxdn_engine_set(nxdn_engine_t *e, const nxdn_engine_cfg_t *cfg)
 	e->cfg = *cfg;
 	e->cfg.rate9600 = rate;		// the mode is the session's: a new rate is a new session
 	e->rx.rx.ran = cfg->rx_ran;
+	e->rx.alias_group = alias_group(cfg);
 	e->rx.scramble_key = key_for(e, e->rx.call.vcall.cipher, e->rx.call.vcall.key_id);
 	e->recheck = true;
 }
