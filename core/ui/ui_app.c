@@ -1891,6 +1891,48 @@ static void list_draw(const ui_scr_def_t *d)
 	ui_draw_list(view, &ui_st, &l);
 }
 
+#if CONFIG_NXDN
+// Bounded RAM-only list for single-channel NXDN Home. Never touches the air/privacy engine.
+static bool nxdn_hearing;
+static uint16_t nxdn_heard_src, nxdn_heard_dst;
+static bool nxdn_heard_unit;
+
+static void nxdn_history_tick(const radio_view_t *v)
+{
+	const radio_nxdn_view_t *n = &v->nxdn;
+	bool heard = v->ch.mode == RADIO_MODE_NXDN && v->scan != 3 &&
+		(n->flags & (RADIO_NXDN_RX | RADIO_NXDN_PLAYED)) ==
+			(RADIO_NXDN_RX | RADIO_NXDN_PLAYED) && n->src != 0;
+	bool unit = (n->flags & RADIO_NXDN_UNIT) != 0;
+	if (!heard) {
+		nxdn_hearing = false;
+		return;
+	}
+	if (!nxdn_hearing || nxdn_heard_src != n->src ||
+	    nxdn_heard_dst != n->dst || nxdn_heard_unit != unit) {
+		nxdn_hearing = true;
+		nxdn_heard_src = n->src;
+		nxdn_heard_dst = n->dst;
+		nxdn_heard_unit = unit;
+		if (ui_st.nxdn_history_count < UI_NXDN_HISTORY_MAX)
+			ui_st.nxdn_history_count++;
+		memmove(&ui_st.nxdn_history[1], &ui_st.nxdn_history[0],
+			(ui_st.nxdn_history_count - 1) * sizeof ui_st.nxdn_history[0]);
+		memset(&ui_st.nxdn_history[0], 0, sizeof ui_st.nxdn_history[0]);
+		ui_st.nxdn_history[0].src = n->src;
+		ui_st.nxdn_history[0].dst = n->dst;
+		ui_st.nxdn_history[0].unit = unit;
+		dirty = true;
+	}
+	ui_nxdn_heard_t *last = &ui_st.nxdn_history[0];
+	last->ms = now;
+	if (n->lab_alias[0] && strncmp(last->alias, n->lab_alias, sizeof last->alias) != 0) {
+		memcpy(last->alias, n->lab_alias, sizeof last->alias);
+		dirty = true;
+	}
+}
+#endif
+
 // --- the app ---
 
 #if CONFIG_DMR_ROAMING
@@ -1914,6 +1956,11 @@ void ui_app_init(void)
 	ui_dual_reset();
 #endif
 	recent_n = 0;
+#if CONFIG_NXDN
+	nxdn_hearing = false;
+	nxdn_heard_src = nxdn_heard_dst = 0;
+	nxdn_heard_unit = false;
+#endif
 #if CONFIG_DMR
 	recent_seen_ms = 0;
 	recent_tx = false;
@@ -2440,6 +2487,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 #endif
 	now = now_ms;
 	ui_st.now_ms = now_ms;
+#if CONFIG_NXDN
+	nxdn_history_tick(v);
+#endif
 #if CONFIG_VOLUME_BAR
 	knob_tick(v);
 #endif
