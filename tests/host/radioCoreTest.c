@@ -4808,11 +4808,11 @@ static void test_ui_glue(void)
 	}
 #endif
 
-	// Privacy: no key stored, nothing to turn on; then the first valid slot is used
+	// Privacy: no key stored, nothing to turn on; then global slot 1 is used
 	CHECK(!ui_svc_privacy(true) && !d->privacy);
 	st = settings_begin();
-	st->privacy_type[1] = 1;	// Motorola basic privacy, key 7, slot 2 (none active)
-	st->privacy_key[1] = 7;
+	st->privacy_type[0] = 1;	// Motorola basic privacy, key 7, global slot 1 (none active)
+	st->privacy_key[0] = 7;
 	settings_end(now);
 	CHECK(ui_svc_privacy(true) && d->privacy);
 	CHECK(ui_svc_privacy(false) && !d->privacy);
@@ -6296,7 +6296,7 @@ static void test_factory_reset(void)
 	CHECK(settings_flush());
 	n_ev = 0;
 	CHECK(ui_svc_factory_reset());
-	sim_flash_cut_after(448);	// the settings records (page 1: 188 + 4 bytes, page 0: 252 + 4, rounded up as the sizes are) go in, the native erase fails
+	sim_flash_cut_after(448 + (sizeof(settings_t) - 408));	// the settings records (page 1: 188 + 4 bytes, page 0: 252 + 4, rounded up as the sizes are) go in, the native erase fails
 	storage_job_poll();
 	sim_flash_power_on();
 	CHECK(n_ev == 1 && strstr(tr_en(last_ev.why), "native") != NULL);

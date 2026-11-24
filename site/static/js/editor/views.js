@@ -355,6 +355,20 @@ export function channelForm(m, t, { features = null } = {}) {
 		dmr({ group: t("editor.form.digital") }),
 		dmr(sel("colorCode", "editor.col.cc", () => [...Array(16).keys()].map((n) => [n, String(n)]))),
 		dmr(sel("timeslot", "editor.col.ts", () => [[1, "1"], [2, "2"]])),
+		dmr({
+		    ...sel("hk6bPrivacySlot", "editor.col.ts",
+		        () => [
+		            [0, "Global"],
+		            [255, "Desactivada"],
+		            [1, "Ranura 1"],
+		            [2, "Ranura 2"],
+		            [3, "Ranura 3"],
+		            [4, "Ranura 4"]
+		        ]),
+		    label: "Privacidad Motorola BP (HK6B V05)",
+		    get: (r) => r.hk6bPrivacySlot ?? 0,
+		    set: (r, v) => (r.hk6bPrivacySlot = v)
+		}),
 		dmr(sel("contact", "editor.col.contact", () => refOptions(m.contacts, t))),
 		dmr(sel("rxList", "editor.col.rx_list", () => refOptions(m.rxLists, t))),
 		dmr(txt("dmrId", "editor.col.channel_id", dmrId(t), (v) => (v ? String(v) : ""))),

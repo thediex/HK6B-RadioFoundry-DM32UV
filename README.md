@@ -1,6 +1,3 @@
-<!-- HK6B-V03E PROJECT -->
-> **HK6B V03E** para Baofeng DM-32UV. Lee [README del proyecto](HK6B_README.md) y [contexto para IA](HK6B_AI_CONTEXT.md). El BIN con codec se guarda de manera privada.
-
 # RadioFoundry
 
 **English** · [简体中文](README.zh.md)

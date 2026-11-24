@@ -349,6 +349,15 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 	}
 	case UI_SET_PRIVACY_KEY:
 		return (int32_t)(SETTINGS_FIELD(privacy_key[0]) & 0xFFFFu);
+	case UI_SET_HK6B_BP_KEY_2:
+		return SETTINGS_FIELD(privacy_type[1]) == DMR_PRIVACY_MOTOROLA_BP ?
+			(int32_t)SETTINGS_FIELD(privacy_key[1]) : 0;
+	case UI_SET_HK6B_BP_KEY_3:
+		return SETTINGS_FIELD(privacy_type[2]) == DMR_PRIVACY_MOTOROLA_BP ?
+			(int32_t)SETTINGS_FIELD(privacy_key[2]) : 0;
+	case UI_SET_HK6B_BP_KEY_4:
+		return SETTINGS_FIELD(privacy_type[3]) == DMR_PRIVACY_MOTOROLA_BP ?
+			(int32_t)SETTINGS_FIELD(privacy_key[3]) : 0;
 #endif
 #if CONFIG_DMR_DATA_CORE
 	case UI_SET_CHECK_REPLY:
@@ -514,6 +523,21 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 	case UI_SET_PRIVACY_KEY:
 		privacy_store((uint8_t)ui_svc_setting_get(UI_SET_PRIVACY_TYPE), (uint32_t)clamp16(value, 0, 0xFFFF));
 		return true;
+	case UI_SET_HK6B_BP_KEY_2:
+	case UI_SET_HK6B_BP_KEY_3:
+	case UI_SET_HK6B_BP_KEY_4: {
+		// Slot 1 remains untouched. 0 explicitly clears a per-channel slot.
+		unsigned index = (unsigned)(id - UI_SET_HK6B_BP_KEY_2) + 1u;
+		if (index >= SETTINGS_PRIVACY_KEYS || value < 0 || value > 255)
+			return false;
+		st = settings_begin();
+		st->privacy_type[index] = value ? DMR_PRIVACY_MOTOROLA_BP : DMR_PRIVACY_OFF;
+		st->privacy_key[index] = (uint32_t)value;
+		settings_end(hal_millis());
+		// Only apply a changed slot on the next idle channel activation.
+		// Never reconfigure the DMR engine during an active call.
+		return true;
+	}
 #endif
 #if CONFIG_CRASH_REPORT
 	case UI_SET_CRASH_MODE:

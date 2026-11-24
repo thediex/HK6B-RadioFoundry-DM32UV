@@ -6831,6 +6831,11 @@ static const set_item_t s_privacy[] = {
 	LIST(TRN(SET_LABEL_PRIVACY_KEY_TYPE, "Key type"), "privacy encryption", UI_SET_PRIVACY_TYPE, v_ptype, n_ptype),
 	// the range follows the type (set_range)
 	NUMBER(TRN(SET_LABEL_PRIVACY_KEY, "Key"), "privacy BP", UI_SET_PRIVACY_KEY, 1, 255, 1, NULL),
+	// HK6B V05: each additional channel slot is a separate Motorola BP key.
+	// 0 clears a slot; the existing slot 1 Key/Key type rows are unchanged.
+	NUMBER(TRN(SET_LABEL_PRIVACY_KEY, "Key"), "HK6B BP slot 2", UI_SET_HK6B_BP_KEY_2, 0, 255, 1, NULL),
+	NUMBER(TRN(SET_LABEL_PRIVACY_KEY, "Key"), "HK6B BP slot 3", UI_SET_HK6B_BP_KEY_3, 0, 255, 1, NULL),
+	NUMBER(TRN(SET_LABEL_PRIVACY_KEY, "Key"), "HK6B BP slot 4", UI_SET_HK6B_BP_KEY_4, 0, 255, 1, NULL),
 };
 // The key lock's rules: when it locks by itself and what still works while locked
 static const set_item_t s_lock[] = {
@@ -7061,6 +7066,10 @@ uint8_t ui_set_item_count(uint8_t g)
 // after the key, built in the language in use (by set_hidden, which set_nth asked), the same text either way
 static const char *set_name(const set_item_t *s, bool english)
 {
+	// Labels are deliberately unambiguous even before a translation catalog is updated.
+	if (s->id == UI_SET_HK6B_BP_KEY_2) return "BP slot 2";
+	if (s->id == UI_SET_HK6B_BP_KEY_3) return "BP slot 3";
+	if (s->id == UI_SET_HK6B_BP_KEY_4) return "BP slot 4";
 #if CONFIG_KEY_ASSIGN
 	if (s->name == TR_NONE)
 		return key_label[s->id - UI_SET_KEY_FIRST];
@@ -7466,6 +7475,9 @@ static const char *set_why_not(const set_item_t *s)
 			TR(WHY_TALKER_ALIAS_NOT_IN_BUILD, "Talker alias: not in this build");
 	case UI_SET_PRIVACY_TYPE:
 	case UI_SET_PRIVACY_KEY:
+	case UI_SET_HK6B_BP_KEY_2:
+	case UI_SET_HK6B_BP_KEY_3:
+	case UI_SET_HK6B_BP_KEY_4:
 		if (!(feats() & UI_FEAT_PRIVACY))
 			return TR(WHY_PRIVACY_NOT_IN_BUILD, "Privacy: not in this build");
 		return s->id == UI_SET_PRIVACY_KEY && ui_svc_setting_get(UI_SET_PRIVACY_TYPE) == 0 ?

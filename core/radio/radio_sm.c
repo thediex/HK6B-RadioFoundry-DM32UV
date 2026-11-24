@@ -28,6 +28,8 @@
 #endif
 #if CONFIG_DMR_PRIVACY
 #include "dmr/dmrPrivacy.h"
+#include "radio/hk6b_privacy_effective.h"
+#include "radio/hk6b_privacy_cache.h"
 #endif
 #include "radio/beep.h"	// beep_t (beep_play only with CONFIG_BEEP)
 #include "radio/sigtone.h"
@@ -314,7 +316,82 @@ static void data_kv_load(void);
 // The keys of the codeplug's settings area the radio core holds (radio_keys.h), read at start, on a reload (a codeplug
 // written) and whenever codeplug_kv_serial() moves on (a key written by the menu or the debug link). No copy of the
 // area in RAM: a read is a few bytes of flash, and only on those events
-static uint8_t kv_seen;		// codeplug_kv_serial() at the last load
+static uint8_t kv_seen;
+
+#if CONFIG_DMR_PRIVACY
+// HK6B V05: cached KV privacy refresh.
+// Never read flash while the radio is transmitting.
+// Applying a new DMR privacy configuration is a separate step.
+#include "hk6b_privacy_guard.h"
+
+static hk6b_privacy_cache_t hk6b_privacy_cache;
+static bool hk6b_privacy_pending;
+// P110: keep requested global settings separate from the active call key.
+static bool hk6b_global_pending;
+static uint8_t hk6b_global_pending_type;
+static uint16_t hk6b_global_pending_key;
+
+static bool hk6b_privacy_safe(radio_sm_t *sm)
+{
+        hk6b_privacy_guard_t g = {0};
+
+        g.radio_idle = sm->view.state == RS_IDLE;
+        g.engine_idle = true;
+        g.phase_idle = true;
+
+#if CONFIG_DMR
+        if (sm->dmr_running) {
+                const dmr_call_view_t *v = dmr_call_view();
+                g.engine_idle = v->state == DMR_CALL_STATE_IDLE;
+                g.phase_idle = v->phase == DMR_CALL_PHASE_IDLE;
+        }
+#endif
+
+        g.ptt = sm->ptt;
+        g.dmr_keyed = sm->dmr_keyed;
+        g.tx_no_ptt = sm->tx_no_ptt;
+        g.hotspot = sm->hotspot;
+
+#if CONFIG_SFR
+        g.sfr_active = sm->sfr_rpt;
+#endif
+#if CONFIG_DMR_TRUNK
+        g.trunk_active = sm->t3_on;
+#endif
+#if CONFIG_DMR_DATA_CORE
+        g.data_busy = dmrDataServiceIsBusy();
+#endif
+#if CONFIG_DMR_ROAMING
+        g.roaming = sm->roam_probing;
+#endif
+#if CONFIG_DMR_EMERGENCY
+        g.emergency = sm->em_keyed;
+#endif
+
+        return hk6b_privacy_can_apply(&g);
+}
+
+static void hk6b_privacy_refresh_if_idle(radio_sm_t *sm)
+{
+        if (!hk6b_privacy_safe(sm)) {
+                return;
+        }
+
+        uint8_t serial = codeplug_kv_serial();
+
+        if (!hk6b_privacy_cache.initialized ||
+            hk6b_privacy_cache.serial != serial) {
+
+                (void)hk6b_privacy_cache_refresh(
+                    &hk6b_privacy_cache,
+                    serial,
+                    codeplug_kv_get
+                );
+
+                hk6b_privacy_pending = true;
+        }
+}
+#endif		// codeplug_kv_serial() at the last load
 
 // The Settings > Sound tones' keys over s->tones_off, the radio's own copy (docs/spec/codeplug-settings.md 5.2): true
 // if one changed it
@@ -364,6 +441,9 @@ static void radio_to_settings(const radio_settings_t *s, uint32_t now_ms);
 static void kv_load(radio_sm_t *sm, uint32_t now_ms)
 {
 	kv_seen = codeplug_kv_serial();
+#if CONFIG_DMR_PRIVACY
+        hk6b_privacy_refresh_if_idle(sm);
+#endif
 	bool sig = false;
 #if CONFIG_SIG_TONES
 	sig = sig_apply(&sm->set);
@@ -1796,10 +1876,18 @@ static void dmr_configure(radio_sm_t *sm)
 #endif
 	bool privacy = false;
 #if CONFIG_DMR_PRIVACY
-	privacy = sm->privacy_type != DMR_PRIVACY_OFF;
-	if (privacy) {
-		privacy_key.type = (dmrPrivacyType_t)sm->privacy_type;
-		privacy_key.key = sm->privacy_key;
+        // HK6B V05: use validated CPS KV associations.
+        hk6b_privacy_effective_t effective = hk6b_privacy_resolve_cached_live(
+                &hk6b_privacy_cache,
+                sm->view.channel_number,
+                ch->mode == RADIO_MODE_DMR,
+                sm->view.vfo,
+                sm->privacy_type,
+                sm->privacy_key);
+        privacy = effective.type != DMR_PRIVACY_OFF;
+        if (privacy) {
+                privacy_key.type = (dmrPrivacyType_t)effective.type;
+                privacy_key.key = effective.key;
 		cfg.privacy = dmrPrivacyCallHook;
 		cfg.privacy_ctx = &privacy_key;
 		cfg.tx_fid = dmrPrivacyFID(privacy_key.type, cfg.tx_fid);
@@ -1928,6 +2016,40 @@ static void dmr_reconfigure(radio_sm_t *sm)
 	}
 	changed(sm);
 }
+
+// HK6B V05: deferred privacy KV reconfiguration.
+#if CONFIG_DMR_PRIVACY
+static void hk6b_privacy_apply_pending(radio_sm_t *sm)
+{
+        if (!hk6b_privacy_pending ||
+            !sm->dmr_running ||
+            sm->view.ch.mode != RADIO_MODE_DMR ||
+            !hk6b_privacy_safe(sm)) {
+                return;
+        }
+
+        dmr_reconfigure(sm);
+        hk6b_privacy_pending = false;
+}
+#endif
+
+// P110: apply global key changes only while radio and DMR engine are idle.
+#if CONFIG_DMR_PRIVACY
+static void hk6b_privacy_apply_global_pending(radio_sm_t *sm)
+{
+        if (!hk6b_global_pending || !hk6b_privacy_safe(sm)) {
+                return;
+        }
+
+        sm->privacy_type = hk6b_global_pending_type;
+        sm->privacy_key = hk6b_global_pending_key;
+        hk6b_global_pending = false;
+        if (sm->dmr_running && sm->view.ch.mode == RADIO_MODE_DMR) {
+                dmr_reconfigure(sm);
+        }
+        changed(sm);
+}
+#endif
 
 // Digital monitor (the hear all latch: every talkgroup on the slot and color code) on or off, for this channel, and
 // during a scan for the rest of the scan (RREQ_DMR_HEAR_ALL, and the monitor key's press on DMR)
@@ -3232,10 +3354,32 @@ static void data_tick(radio_sm_t *sm, uint32_t now_ms)
 	}
 	c.channelKey = h;
 #if CONFIG_DMR_PRIVACY
-	// The voice key is the data key: data is encrypted or held back as the scheme says
-	static dmrPrivacyKey_t data_key;	// the data layer's crypt context points here (radio task only)
-	data_key.type = (dmrPrivacyType_t)sm->privacy_type;
-	data_key.key = sm->privacy_key;
+	// P110: conventional DMR data follows the same effective profile as voice.
+	// Tier III keeps its established system/global data behavior.
+	static dmrPrivacyKey_t data_key; // referenced by data service
+	bool conventional = !sm->view.vfo && sm->view.ch.mode == RADIO_MODE_DMR;
+#if CONFIG_DMR_TRUNK
+	conventional = conventional && !sm->t3_on;
+#endif
+	bool profile_valid = !conventional || (!hk6b_global_pending &&
+		hk6b_privacy_tx_profile_ok(
+		&hk6b_privacy_cache, codeplug_kv_serial(),
+		sm->view.channel_number, sm->view.vfo,
+		sm->privacy_type, sm->privacy_key));
+	if (!profile_valid) {
+		// Never send conventional data with a stale/invalid privacy profile.
+		c.canTransmit = false;
+	}
+	// Don't overwrite the context while the data service owns an active transfer.
+	if (!dmrDataServiceIsBusy() && !sm->tx_no_ptt) {
+		hk6b_privacy_effective_t p = conventional && profile_valid ?
+			hk6b_privacy_resolve_cached_live(
+				&hk6b_privacy_cache, sm->view.channel_number, true,
+				sm->view.vfo, sm->privacy_type, sm->privacy_key) :
+			(hk6b_privacy_effective_t){sm->privacy_type, sm->privacy_key};
+		data_key.type = (dmrPrivacyType_t)p.type;
+		data_key.key = p.key;
+	}
 	dmrPrivacyDataConfig(&data_key, &c.privacy);
 #endif
 #if CONFIG_DMR_IP_GATEWAY
@@ -6922,6 +7066,17 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 	end_reception(sm, now_ms);
 
 	uint8_t reason = tx_check(sm);
+#if CONFIG_DMR_PRIVACY
+	// HK6B P109: privacy policy applies to a new user DMR PTT,
+	// not the shared eligibility check used by Tier III IP/CSBK data.
+	if (reason == TXDENY_NONE && sm->view.ch.mode == RADIO_MODE_DMR &&
+	    (hk6b_global_pending || !hk6b_privacy_tx_profile_ok(
+	        &hk6b_privacy_cache, codeplug_kv_serial(),
+	        sm->view.channel_number, sm->view.vfo,
+	        sm->privacy_type, sm->privacy_key))) {
+		reason = TXDENY_REFUSED;
+	}
+#endif
 	if (reason != TXDENY_NONE) {
 		if (reason == TXDENY_INHIBIT && !sm->set.tx_inhibit) {
 			tx_limit_refused(sm->view.ch.tx_hz);	// counted here: tx_check is also a plain test elsewhere
@@ -7589,7 +7744,9 @@ static void apply_prefs(radio_sm_t *sm, const settings_t *st)
 	sm->private_hang_ms = gs.private_hang_ms;
 #if CONFIG_DMR_PRIVACY
 	// The privacy key in use, kept in the settings (slot 1 for now; per-channel choice: codeplug-native.md)
-	uint8_t slot = st->privacy_active;
+	// HK6B V05: only slot 1 is the global privacy profile.
+// Slots 2-4 are available for per-channel profiles.
+uint8_t slot = st->privacy_active == 1 ? 1 : 0;
 	if (slot >= 1 && slot <= SETTINGS_PRIVACY_KEYS && st->privacy_type[slot - 1] < DMR_PRIVACY_NUM_TYPES &&
 	    st->privacy_type[slot - 1] != DMR_PRIVACY_OFF &&
 	    dmrPrivacyKeyIsValid(st->privacy_type[slot - 1], (uint16_t)st->privacy_key[slot - 1])) {
@@ -8863,12 +9020,12 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 		if (type >= DMR_PRIVACY_NUM_TYPES || (type != DMR_PRIVACY_OFF && !dmrPrivacyKeyIsValid(type, key))) {
 			break;
 		}
-		sm->privacy_type = type;
-		sm->privacy_key = type != DMR_PRIVACY_OFF ? key : 0;
-		if (sm->dmr_running) {
-			dmr_configure(sm);
-		}
-		changed(sm);
+		// P110: do not mutate privacy_key while the DMR hook can be active.
+		// Last request wins while the engine is occupied.
+		hk6b_global_pending_type = type;
+		hk6b_global_pending_key = type != DMR_PRIVACY_OFF ? key : 0;
+		hk6b_global_pending = true;
+		hk6b_privacy_apply_global_pending(sm);
 		break;
 	}
 #endif
@@ -9833,5 +9990,11 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
 	}
 #if CONFIG_SATELLITE_TLE
 	satellite_apply_pending(sm, now_ms);
+#endif
+
+#if CONFIG_DMR_PRIVACY
+        hk6b_privacy_apply_global_pending(sm);
+        hk6b_privacy_refresh_if_idle(sm);
+        hk6b_privacy_apply_pending(sm);
 #endif
 }

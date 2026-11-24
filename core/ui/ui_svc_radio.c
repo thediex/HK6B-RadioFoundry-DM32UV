@@ -176,27 +176,29 @@ bool ui_svc_hear_all(bool on)
 // does (the UI says to add one). Off keeps the key in its slot (settings-store.md 3.1)
 bool ui_svc_privacy(bool on)
 {
-	if (!on) {
-		radio_req_dmr_privacy(DMR_PRIVACY_OFF, 0);
-		return true;
-	}
-	static settings_t st;	// too big for the UI task's stack
-	settings_read(&st);
-	for (int pass = 0; pass < 2; pass++) {
-		for (uint8_t i = 0; i < SETTINGS_PRIVACY_KEYS; i++) {
-			if (pass == 0 && i + 1u != st.privacy_active) {
-				continue;
-			}
-			uint8_t type = st.privacy_type[i];
-			uint16_t key = (uint16_t)st.privacy_key[i];
-			if (type != DMR_PRIVACY_OFF && type < DMR_PRIVACY_NUM_TYPES && st.privacy_key[i] <= 0xFFFFu &&
-					dmrPrivacyKeyIsValid((dmrPrivacyType_t)type, key)) {
-				radio_req_dmr_privacy(type, key);
-				return true;
-			}
-		}
-	}
-	return false;
+        if (!on) {
+                radio_req_dmr_privacy(DMR_PRIVACY_OFF, 0);
+                return true;
+        }
+
+        // HK6B V05: quick toggle uses global slot 1 only.
+        // Slots 2-4 are reserved for channel profiles.
+        static settings_t st;
+        settings_read(&st);
+
+        uint8_t type = st.privacy_type[0];
+        uint32_t stored_key = st.privacy_key[0];
+
+        if (type == DMR_PRIVACY_OFF ||
+            type >= DMR_PRIVACY_NUM_TYPES ||
+            stored_key > 0xFFFFu ||
+            !dmrPrivacyKeyIsValid((dmrPrivacyType_t)type,
+                                  (uint16_t)stored_key)) {
+                return false;
+        }
+
+        radio_req_dmr_privacy(type, (uint16_t)stored_key);
+        return true;
 }
 #endif
 #endif

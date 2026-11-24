@@ -575,6 +575,100 @@ static void put_record(const hal_flash_map_t *m, unsigned sector, unsigned slot,
 
 // A set saved before the IP gateway ID was appended (page 1 ended at ds_ip_gateway): it loads with the gateway ID 0,
 // so a radio updated from it drops off-net packets until the owner sets one
+// HK6B V05: migrate a complete 408-byte V04 settings record.
+// The original fields must survive; appended associations start empty.
+static void test_hk6b_v04_to_v05(void)
+{
+        settings_t old, s;
+        settings_stats_t st;
+
+        CHECK(sizeof(settings_t) == 420);
+        CHECK(offsetof(settings_t, hk6b_privacy_channel) == 408);
+        CHECK(offsetof(settings_t, hk6b_privacy_slot) == 416);
+
+        sim_flash_create(FLASH_SIZE, &map);
+        settings_defaults(&old);
+
+        old.squelch = 7;
+        old.brightness = 65;
+        old.vfo2_rx_hz = 446006250u;
+        old.privacy_type[0] = 1u;
+        old.privacy_key[0] = 55;
+        old.privacy_active = 1;
+
+        // V04: page 0 = 236 bytes; page 1 = 172 bytes.
+        put_record(&map, 0, 0, 1,
+                   SETTINGS_LAYOUT | (1u << SETTINGS_PAGE_SHIFT),
+                   408 - SETTINGS_PAGE_BYTES,
+                   (const uint8_t *)&old + SETTINGS_PAGE_BYTES,
+                   true, true);
+
+        put_record(&map, 0, 1, 2,
+                   SETTINGS_LAYOUT,
+                   SETTINGS_PAGE_BYTES,
+                   &old, true, true);
+
+        boot();
+        settings_read(&s);
+        settings_get_stats(&st);
+
+        CHECK(st.load == SETTINGS_UPGRADED);
+        CHECK(s.squelch == 7);
+        CHECK(s.brightness == 65);
+        CHECK(s.vfo2_rx_hz == 446006250u);
+        CHECK(s.privacy_active == 1);
+        CHECK(s.privacy_type[0] == 1u);
+        CHECK(s.privacy_key[0] == 55);
+
+        for (unsigned i = 0; i < 4; i++) {
+                CHECK(s.hk6b_privacy_channel[i] == 0);
+                CHECK(s.hk6b_privacy_slot[i] == 0);
+        }
+
+        // Save V05 associations in slots 2 and 3.
+        settings_t *w = settings_begin();
+
+        w->privacy_type[1] = 1u;
+        w->privacy_key[1] = 150;
+        w->privacy_type[2] = 1u;
+        w->privacy_key[2] = 120;
+
+        w->hk6b_privacy_channel[0] = 5;
+        w->hk6b_privacy_slot[0] = 2;
+
+        w->hk6b_privacy_channel[1] = 7;
+        w->hk6b_privacy_slot[1] = 3;
+
+        settings_end(1);
+
+        CHECK(settings_flush());
+
+        // Simulate a power cycle.
+        boot();
+        settings_read(&s);
+        settings_get_stats(&st);
+
+        CHECK(st.load == SETTINGS_LOADED);
+        CHECK(s.squelch == 7);
+        CHECK(s.brightness == 65);
+        CHECK(s.vfo2_rx_hz == 446006250u);
+
+        CHECK(s.privacy_active == 1);
+        CHECK(s.privacy_key[0] == 55);
+
+        CHECK(s.privacy_key[1] == 150);
+        CHECK(s.privacy_key[2] == 120);
+
+        CHECK(s.hk6b_privacy_channel[0] == 5);
+        CHECK(s.hk6b_privacy_slot[0] == 2);
+
+        CHECK(s.hk6b_privacy_channel[1] == 7);
+        CHECK(s.hk6b_privacy_slot[1] == 3);
+
+        CHECK(sim_flash_violations() == 0);
+
+        puts("HK6B V04 TO V05 MIGRATION: OK");
+}
 static void test_settings_gateway_upgrade(void)
 {
 	settings_t s, old;
@@ -930,7 +1024,7 @@ static void test_settings_layout(void)
 		{ offsetof(settings_t, sig_fm), 403 },
 		{ offsetof(settings_t, reserved11), 406 },
 	};
-	CHECK(sizeof(settings_t) == 408);
+	CHECK(sizeof(settings_t) == 420);
 	for (unsigned i = 0; i < sizeof(offs) / sizeof(offs[0]); i++) {
 		if (offs[i].got != offs[i].want) {
 			printf("FAIL settings_t field %u at %zu, layout 1 has it at %zu\n", i, offs[i].got, offs[i].want);
@@ -1265,7 +1359,8 @@ int main(void)
 	test_map_end();
 	test_map_for();
 	test_settings_pages();
-	test_settings_gateway_upgrade();
+	test_hk6b_v04_to_v05();
+        test_settings_gateway_upgrade();
 	test_settings_power_levels();
 	test_settings_bad_records();
 	test_settings_worn_sector();

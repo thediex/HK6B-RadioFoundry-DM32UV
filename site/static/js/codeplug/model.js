@@ -16,7 +16,8 @@ import {
 } from "./records.js";
 import { parseTone, nameBytes } from "./fields.js";
 import { readHeader } from "./iddb.js";
-import { decodeArea, keyValid, recordValid, KEYS, RECORD_KEYS } from "./kv.js";
+import { decodeArea, getValue, setValue, deleteValue, putArea, keyValid, recordValid, KEYS, RECORD_KEYS } from "./kv.js";
+import { HK6B_PRIVACY_KEY, decodePrivacyMap, encodePrivacyMap, validPrivacySlot } from "./hk6b_privacy.js";
 import { decodeModes, encodeModes, syncModes, removeModes, validateModes, MODE_LIMITS } from "./channelmodes.js";
 
 const REFS = ["contact", "rxList", "aprs"];
@@ -53,6 +54,29 @@ export function decode(image) {
 		if (c) m.channels.push(linkRefs(m, { number: n, ...c }));
 	}
 	decodeModes(m, b);
+
+        // HK6B V05: read channel-to-privacy-slot associations.
+        // Keep the original channel records unchanged.
+        const hk6bArea = decodeArea(b);
+        if (hk6bArea.state === "valid") {
+                const raw = getValue(hk6bArea.entries, HK6B_PRIVACY_KEY);
+                if (raw != null) {
+                        try {
+                                const mappings = decodePrivacyMap(raw);
+                                for (const mapping of mappings) {
+                                        const channel = m.channels.find(
+                                                (c) => c.number === mapping.channel
+                                        );
+                                        if (channel && channel.mode === "dmr" && !channel.kind) {
+                                                channel.hk6bPrivacySlot = mapping.slot;
+                                        }
+                                }
+                        } catch (err) {
+                                // Keep malformed or incompatible KV records intact.
+                                m.hk6bPrivacyReadError = String(err);
+                        }
+                }
+        }
 	for (const a of VFO) {
 		const c = decodeChannel(b.subarray(a, a + CH_SIZE));
 		m.vfo.push(c ? linkRefs(m, c) : null);
@@ -233,6 +257,77 @@ export function encode(m) {
 	encodeGeneral(m.general, b);
 	// the modes' records after the records they name (channel-modes.md 2.4: the record first, then its tag)
 	encodeModes(m, b, () => channelNames(m.base.bytes));
+        // HK6B V05: write channel privacy mappings.
+        // Store channel-to-slot associations, never BP key values.
+        if (m.hk6bPrivacyReadError) {
+                throw new Error("Incompatible HK6B privacy record");
+        }
+
+        const privacyMappings = [];
+
+        for (const channel of m.channels) {
+                const slot = channel.hk6bPrivacySlot;
+
+                if (slot == null || slot === 0) continue;
+
+                if (channel.mode !== "dmr" || channel.kind ||
+                    !Number.isInteger(channel.number) ||
+                    channel.number < 1 || channel.number > 1024 ||
+                    !validPrivacySlot(slot)) {
+                        throw new RangeError("Invalid HK6B privacy assignment");
+                }
+
+                privacyMappings.push({
+                        channel: channel.number,
+                        slot
+                });
+        }
+
+        // Checks the maximum count, duplicate channels and values.
+        const privacyBytes = encodePrivacyMap(privacyMappings);
+        const privacyArea = decodeArea(b);
+
+        if (privacyArea.state === "newer") {
+                if (privacyMappings.length) {
+                        throw new Error("Cannot modify a newer KV version");
+                }
+        } else {
+                const old = getValue(
+                        privacyArea.entries,
+                        HK6B_PRIVACY_KEY
+                );
+
+                // Do not replace an incompatible existing record.
+                if (old != null) {
+                        decodePrivacyMap(old);
+                }
+
+                if (privacyMappings.length || old != null) {
+                        if (privacyArea.state !== "valid") {
+                                const kvRegion = b.subarray(
+                                        0xE000, 0xE000 + 4096
+                                );
+                                if (!kvRegion.every(x => x === 0xFF)) {
+                                        throw new Error("Invalid KV area: write refused");
+                                }
+                        }
+
+                        const entries = privacyMappings.length
+                                ? setValue(
+                                        privacyArea.entries,
+                                        HK6B_PRIVACY_KEY,
+                                        privacyBytes
+                                  )
+                                : deleteValue(
+                                        privacyArea.entries,
+                                        HK6B_PRIVACY_KEY
+                                  );
+
+                        if (!putArea(b, entries)) {
+                                throw new Error("HK6B privacy KV write failed");
+                        }
+                }
+        }
 	fixLucz(b, m);
 	return img;
 }

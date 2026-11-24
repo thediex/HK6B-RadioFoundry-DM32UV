@@ -253,7 +253,15 @@ typedef struct {
 	// copy 60 bytes
 	uint8_t sig_dmr[3];
 	uint8_t sig_fm[3];
-	uint8_t reserved11[2];		// 0
+	uint8_t reserved11[2];        // 0
+
+    // HK6B V05: asociaciones de privacidad por canal.
+    // Canal 0 = entrada no utilizada.
+    // Ranura 1..4 = clave almacenada en privacy_key/privacy_type.
+    // Ranura 255 = privacidad desactivada.
+    // Sin asociacion = conservar privacidad global.
+    uint16_t hk6b_privacy_channel[4];
+    uint8_t hk6b_privacy_slot[4];		// 0
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

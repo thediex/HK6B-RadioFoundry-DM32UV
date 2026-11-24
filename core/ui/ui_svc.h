@@ -456,6 +456,9 @@ typedef enum {
 	// One step of a chain, set whole (its frequency and length in one write of the settings area): the value is
 	// UI_SIG_STEP(event, step, Hz, ms). Write only
 	UI_SET_SIG_STEP,
+	// HK6B V05: Motorola BP key values for per-channel slots 2..4.
+	// Append-only UI IDs: do not renumber existing settings.
+	UI_SET_HK6B_BP_KEY_2, UI_SET_HK6B_BP_KEY_3, UI_SET_HK6B_BP_KEY_4,
 	UI_SET_COUNT
 } ui_setting_t;
 
