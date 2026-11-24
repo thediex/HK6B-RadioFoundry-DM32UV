@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Instalación / compilación HK6B-V03E en Windows 10/11
+# Instalación / compilación HK6B acumulativo P117 en Windows 10/11
 
 ## Requisitos
 
@@ -25,11 +25,11 @@ cd HK6B-RadioFoundry
 La suma SHA256 conocida para `codecs/DM32.01.01.049.bin` es
 `03107B6F600E7FA95105AF8324CFF349C0F17FE30DB249C14D11E79BAA8DA97A`.
 
-`HK6B_COMPILAR.ps1` requiere que esté presente y comprueba el hash; genera un artefacto bajo `build/dm32/` sin editar la copia V03E probada. En la compilación original se utilizó `ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b`, `BOARD=dm32`, `CONFIG_LANG_DEFAULT_ES=y`, `RFOUNDRY_PRESET=full`.
+`HK6B_COMPILAR.ps1` requiere que esté presente y comprueba el hash; genera un artefacto bajo `build/dm32/` sin modificar los paquetes/binarios de recuperación conservados por separado. La rama P117 es acumulativa e incluye NXDN/OAA, historial NXDN y Motorola Basic Privacy. En la compilación original se utilizó `ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b`, `BOARD=dm32`, `CONFIG_LANG_DEFAULT_ES=y`, `RFOUNDRY_PRESET=full`.
 
 ## Flasheo
 
-**Preferencia:** instalar el BIN V03E probado, preservado en tu paquete personal, para reproducir exactamente el resultado en otro radio compatible. Una recompilación es una versión distinta hasta que se pruebe.
+**Preferencia:** para reproducir el estado actual, utilizar el BIN P117 exacto que el operador ya probó y conserva en su paquete personal, verificando su SHA256 contra el manifiesto local. No reconstruir ni sustituir ese BIN con una compilación nueva sin validarla primero. Conservar V03E y V04 como puntos históricos de recuperación independientes.
 
 Con el radio apagado, mantén **PTT + SK1** y enciende hasta el LED verde. Luego:
 
@@ -49,4 +49,4 @@ El script primero ejecuta una simulación `--dry-run` y exige escribir una frase
 
 ## Verificación de resultado
 
-Confirma encendido, menú, volumen, recepción/transmisión autorizada, Dual Watch y aparición de alias solo cuando lo transmite una estación de prueba autorizada. No confundir alias aprendidos por DSDPlus con recepción directa OAA del firmware; esta última se confirmó en una unidad V03E.
+Confirma encendido, menú, volumen, recepción/transmisión autorizada, Dual Watch y aparición de alias solo cuando lo transmite una estación de prueba autorizada. No confundir alias aprendidos por DSDPlus con recepción directa OAA del firmware. El operador confirmó físicamente la recepción OAA y las funciones acumuladas posteriores hasta P117 en su DM-32UV.
