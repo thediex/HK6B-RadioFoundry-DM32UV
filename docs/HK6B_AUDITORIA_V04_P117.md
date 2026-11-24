@@ -108,3 +108,17 @@ La tabla refleja la declaración explícita del propietario sobre su radio. No a
 ## 7. Conclusión
 
 El historial Git demuestra que P117 se construyó sobre V04 mediante dos commits y que no eliminó rutas en ese intervalo. El inventario del código confirma que las funciones NXDN/OAA y el historial V04 conviven con la incorporación de Motorola Basic Privacy y el CPS independiente. La validación física acumulativa está confirmada por el propietario. La siguiente evolución debe partir de P117, preservando todos los componentes existentes.
+
+
+## 8. Verificación automatizada de este cambio documental
+
+El Pull Request de documentación se procesa mediante `.github/workflows/pr-tests.yml`. El clasificador de cambios identifica los archivos de esta rama como documentación, por lo que:
+
+- El trabajo `changes` finalizó correctamente.
+- El trabajo `unit tests` se omite porque no se modificaron fuentes ni pruebas.
+- La matriz de compilación de firmware se omite porque no se modificaron fuentes ni empaquetado.
+- El trabajo `checks` ejecuta los controles Python/licencias y, al detectar documentación, genera el manual PDF.
+- En la consulta realizada durante esta revisión, `checks` seguía en ejecución; no se registra como aprobado hasta que GitHub publique su conclusión.
+- La omisión de pruebas unitarias y compilación es el comportamiento previsto para un PR exclusivamente documental; no constituye una nueva validación de firmware.
+
+La comprobación automatizada de esta documentación y la validación física de P117 son evidencias distintas. No presentar la primera como prueba de radio ni la segunda como resultado de CI.
