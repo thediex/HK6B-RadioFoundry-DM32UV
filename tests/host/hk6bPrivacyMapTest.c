@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "radio/hk6b_privacy_kv.h"
+#include "radio/hk6b_privacy_cache.h"
 #include "radio/hk6b_privacy_map_edit.h"
 #include "radio/hk6b_privacy_guard.h"
 
@@ -119,6 +120,68 @@ static void test_map_edit(void)
           "corrupt map remains unchanged");
 }
 
+
+static uint8_t fake_record[HK6B_PRIVACY_KV_SIZE + 1u];
+static int fake_record_len = -1;
+static unsigned fake_reads;
+
+static int fake_reader(uint16_t key, void *buffer, uint16_t capacity)
+{
+    ++fake_reads;
+    if (key != HK6B_PRIVACY_KV_KEY || fake_record_len < 0 ||
+        (unsigned)fake_record_len > capacity) {
+        return -1;
+    }
+    memcpy(buffer, fake_record, (size_t)fake_record_len);
+    return fake_record_len;
+}
+
+static void test_cache(void)
+{
+    hk6b_privacy_cache_t cache = {0};
+    const uint8_t valid[] = { 1, 1, 12, 0, 3 };
+    memcpy(fake_record, valid, sizeof(valid));
+    fake_record_len = sizeof(valid);
+    fake_reads = 0;
+
+    CHECK(hk6b_privacy_cache_refresh(&cache, 7, fake_reader),
+          "cache loads a valid record");
+    CHECK(cache.initialized && cache.valid && !cache.malformed,
+          "cache validity flags");
+    CHECK(cache.serial == 7 && fake_reads == 1,
+          "cache stores serial and reads once");
+    CHECK(hk6b_privacy_cache_slot(&cache, 12) == 3,
+          "cache resolves channel slot");
+
+    CHECK(hk6b_privacy_cache_refresh(&cache, 7, fake_reader),
+          "same serial reuses valid cache");
+    CHECK(fake_reads == 1, "same serial does not reread storage");
+
+    const uint8_t malformed[] = { 1, 1, 12, 0, 9 };
+    memcpy(fake_record, malformed, sizeof(malformed));
+    fake_record_len = sizeof(malformed);
+    CHECK(!hk6b_privacy_cache_refresh(&cache, 8, fake_reader),
+          "new serial refresh rejects malformed record");
+    CHECK(cache.initialized && !cache.valid && cache.malformed,
+          "malformed cache state is explicit");
+    CHECK(hk6b_privacy_cache_slot(&cache, 12) == 255,
+          "malformed cache fails closed with explicit-off sentinel");
+
+    fake_record_len = -1;
+    CHECK(!hk6b_privacy_cache_refresh(&cache, 9, fake_reader),
+          "missing storage record is not valid");
+    CHECK(!cache.valid && !cache.malformed,
+          "missing record is distinct from malformed record");
+    CHECK(hk6b_privacy_cache_slot(&cache, 12) == 0,
+          "missing record falls back to global");
+
+    hk6b_privacy_cache_reset(&cache);
+    CHECK(!cache.initialized && !cache.valid && !cache.malformed &&
+          cache.map.count == 0, "cache reset clears its snapshot");
+    CHECK(!hk6b_privacy_cache_refresh(NULL, 1, fake_reader),
+          "null cache refresh rejected");
+}
+
 static void test_apply_guard(void)
 {
     hk6b_privacy_guard_t guard = {
@@ -163,6 +226,7 @@ int main(void)
     test_parse_valid();
     test_parse_rejects_malformed();
     test_map_edit();
+    test_cache();
     test_apply_guard();
 
     printf("# %s (%u failures)\n", failures ? "FAILED" : "PASSED", failures);
