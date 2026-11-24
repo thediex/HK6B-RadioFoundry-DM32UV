@@ -257,6 +257,7 @@ export function encode(m) {
 	encodeGeneral(m.general, b);
 	// the modes' records after the records they name (channel-modes.md 2.4: the record first, then its tag)
 	encodeModes(m, b, () => channelNames(m.base.bytes));
+
         // HK6B V05: write channel privacy mappings.
         // Store channel-to-slot associations, never BP key values.
         if (m.hk6bPrivacyReadError) {

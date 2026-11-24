@@ -101,6 +101,16 @@ bool ui_svc_save_channel(void);
 // copy of a channel of a kind takes its mode with it (channel-modes.md 2.4). false: a write is still going on, or no
 // codeplug storage in this build
 bool ui_svc_write_channel(uint16_t number, const channel_t *ch, uint16_t from);
+#if CONFIG_DMR_PRIVACY
+// HK6B P116: 0 global, 255 explicit OFF, 1..4 shared BP key slots.
+// Returns 254 for a malformed map (do not overwrite corrupted records).
+bool ui_svc_hk6b_bp_available(void);
+uint8_t ui_svc_hk6b_bp_slot_get(uint16_t number);
+uint16_t ui_svc_hk6b_bp_key_get(uint8_t slot);
+// Saves channel, association and optional shared slot key on the storage task.
+bool ui_svc_write_channel_bp(uint16_t number, const channel_t *ch, uint16_t from,
+                             uint8_t slot, bool change_key, uint16_t key);
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 // A P25 or NXDN channel's own settings, its tag's parameter block (p25-codeplug.md 2, nxdn-codeplug.md 2)
 typedef union {

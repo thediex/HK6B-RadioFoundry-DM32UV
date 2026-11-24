@@ -28,6 +28,9 @@
 #include "radio/radio.h"
 #include "storage/storage.h"
 #include "settings/settings.h"
+#if CONFIG_DMR_PRIVACY
+#include "dmr/dmrPrivacy.h"
+#endif
 #include "ui/gfx.h"
 
 #ifndef RFOUNDRY_GIT
@@ -803,6 +806,48 @@ static size_t cmd_storage(const uint8_t *req, uint16_t len, uint8_t *out, size_t
 	}
 }
 
+// HK6B P117: read/write only the four BP settings, never expose or write the entire settings flash region.
+// A write is rejected while receiving or transmitting and is stored through the settings journal.
+static size_t cmd_hk6b_bp(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
+{
+#if CONFIG_DMR_PRIVACY
+    if (len == 1u && req[0] == DL_HK6B_BP_GET) {
+        if (cap < 13u) return status_only(out, DL_ST_BAD_ARG);
+        settings_t st;
+        settings_read(&st);
+        out[0] = DL_ST_OK;
+        for (unsigned i = 0; i < SETTINGS_PRIVACY_KEYS; ++i) {
+            unsigned o = 1u + i * 3u;
+            out[o] = st.privacy_type[i];
+            put16(out + o + 1u, (uint16_t)st.privacy_key[i]);
+        }
+        return 13u;
+    }
+    if (len == 3u && req[0] == DL_HK6B_BP_SET) {
+        unsigned slot = req[1];
+        unsigned key = req[2]; // 0 clears this slot; 1..255 are Motorola Basic Privacy keys.
+        if (slot < 1u || slot > SETTINGS_PRIVACY_KEYS)
+            return status_only(out, DL_ST_BAD_ARG);
+        radio_view_t v;
+        radio_get_view(&v);
+        if (v.state != RS_IDLE || v.hotspot)
+            return status_only(out, DL_ST_BUSY);
+        settings_t *st = settings_begin();
+        unsigned i = slot - 1u;
+        st->privacy_key[i] = key;
+        st->privacy_type[i] = key ? DMR_PRIVACY_MOTOROLA_BP : DMR_PRIVACY_OFF;
+        if (slot == 1u && !key && st->privacy_active == 1u)
+            st->privacy_active = 0u;
+        settings_end(hal_millis());
+        return status_only(out, DL_ST_OK);
+    }
+    return status_only(out, DL_ST_BAD_ARG);
+#else
+    (void)req; (void)len; (void)cap;
+    return status_only(out, DL_ST_UNAVAILABLE);
+#endif
+}
+
 // --- dispatch ---
 
 static size_t handle(uint8_t cmd, const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
@@ -867,6 +912,8 @@ static size_t handle(uint8_t cmd, const uint8_t *req, uint16_t len, uint8_t *out
 		return debuglink_cmd_t3(req, len, out, cap);
 	case DL_CMD_CPKV:
 		return debuglink_cmd_cpkv(req, len, out, cap);
+	case DL_CMD_HK6B_BP:
+		return cmd_hk6b_bp(req, len, out, cap);
 	case DL_CMD_CHIP_REG:
 		return debuglink_cmd_chip_reg(req, len, out, cap);
 	case DL_CMD_HWOPT:

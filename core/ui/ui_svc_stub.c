@@ -38,6 +38,26 @@ WEAK bool ui_svc_monitor(bool on) { (void)on; return false; }
 WEAK bool ui_svc_vox(bool on) { (void)on; return false; }
 WEAK bool ui_svc_save_channel(void) { return false; }
 WEAK bool ui_svc_write_channel(uint16_t number, const channel_t *ch, uint16_t from) { (void)number; (void)ch; (void)from; return false; }
+#if CONFIG_DMR_PRIVACY
+// P116: weak service substitutes for host-only UI simulations.
+WEAK bool ui_svc_hk6b_bp_available(void) { return false; }
+WEAK uint8_t ui_svc_hk6b_bp_slot_get(uint16_t number)
+{
+    (void)number;
+    return 0u;  // No explicit mapping in the simulated codeplug.
+}
+WEAK uint16_t ui_svc_hk6b_bp_key_get(uint8_t slot)
+{
+    (void)slot;
+    return 0u;  // No simulated key store.
+}
+WEAK bool ui_svc_write_channel_bp(uint16_t number, const channel_t *ch, uint16_t from,
+                                   uint8_t slot, bool change_key, uint16_t key)
+{
+    (void)slot; (void)change_key; (void)key;
+    return ui_svc_write_channel(number, ch, from);
+}
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 WEAK bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv)
 {

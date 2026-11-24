@@ -45,6 +45,7 @@ const S = {
 	iddbChanged: false,
 	sim: location.hash.startsWith("#sim"),		// #sim-foreign: a radio still holding stock data in its settings area
 	filter: {},
+	bpKeys: null,	// Never inferred from a codeplug; only from a real P117 firmware read
 };
 
 const root = document.getElementById("editor");
@@ -469,6 +470,7 @@ function radioTab() {
 						h("tbody", {}, ...half))))));
 	};
 	const parts = [
+		bpSettingsPanel(), // HK6B P117 visible aunque no haya conexion activa
 		h("div", { class: "form-grid ed-radio-form" },
 			field("dmrId", t("editor.general.dmr_id"), 8, t("editor.general.dmr_id_help"), num(0, 0xFFFFFF)),
 			field("radioName", t("editor.general.radio_name"), LIMITS.radioName, t("editor.general.radio_name_help"), text(LIMITS.radioName)),
@@ -494,6 +496,46 @@ function radioTab() {
 			h("dt", {}, t("editor.firmware")), h("dd", {}, p?.git || "?")));
 	}
 	return h("div", {}, ...parts);
+}
+
+// HK6B P117: the four BP keys are kept in radio settings, not in the codeplug image.
+// Keep these controls explicitly separate from codeplug Save/Write; never silently apply keys.
+function bpSettingsPanel() {
+    const state = h("p", { class: "small muted", "aria-live": "polite" },
+        S.bpKeys ? "BP keys read from connected radio" : "Read the live BP keys from your P117 radio first");
+    const read = button("Read BP keys from radio", async () => exclusive(async () => {
+        try {
+            const c = await connect();
+            if (!c) return;
+            await onLine(c);
+            S.bpKeys = await c.transport.readBpKeys();
+            show("radio");
+        } catch (e) {
+            state.textContent = `BP read failed: ${e.message}`;
+        }
+    }), { quiet: true });
+    const rows = (S.bpKeys || []).map(({ slot, key, type }) => {
+        const field = h("input", { type: "number", min: "0", max: "255", step: "1", value: String(key),
+            id: `hk6b-bp-${slot}`, "aria-label": `Motorola BP slot ${slot}` });
+        const save = button(`Write slot ${slot}`, async () => exclusive(async () => {
+            const next = Number(field.value);
+            if (!Number.isInteger(next) || next < 0 || next > 255) {
+                state.textContent = "BP key must be from 0 to 255"; return;
+            }
+            if (!confirm(`Update shared BP slot ${slot} from ${key} to ${next}? All channels using this slot are affected.`)) return;
+            try {
+                await onLine(S.conn);
+                S.bpKeys = await S.conn.transport.writeBpKey(slot, next);
+                show("radio");
+            } catch (e) {
+                state.textContent = `BP write/readback failed: ${e.message}`;
+            }
+        }), { quiet: true });
+        return h("div", { class: "form-row" }, h("label", { for: field.id }, `BP slot ${slot} (type ${type})`), field, save);
+    });
+    return h("section", { class: "ed-bp-settings" }, h("h3", {}, "HK6B Motorola Basic Privacy (P117)"),
+        h("p", { class: "small muted" }, "These are LIVE radio-wide shared keys, not codeplug values. 0 clears a slot."),
+        state, read, ...rows);
 }
 
 // --- Signaling tone roll and preview ---
@@ -692,6 +734,7 @@ async function connect() {
 		diag.note("radio found", { radio: radio.id, board: probe.board, git: probe.git, features: probe.features });
 		// dbKnown: the radio's ID database is the model's (read or written since the model was loaded)
 		S.conn = { transport: tr, radio: sizedRadio(tr), probe, image: null, uid: null, cable, dbKnown: false };
+		S.bpKeys = null;
 		return S.conn;
 	} catch (e) {
 		await tr.close();
@@ -788,6 +831,7 @@ async function onLine(c) {
 		diag.note("radio changed: read before write", { was: c.uid, now: uid });
 		c.image = null;
 		c.dbKnown = false;
+		S.bpKeys = null;
 	}
 	c.uid = uid;
 }

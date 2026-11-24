@@ -2593,11 +2593,25 @@ static const ui_scr_def_t chlist_screen = {
 // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
 
 enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RATE, CE_RX, CE_TX, CE_POWER, CE_RX_ONLY, CE_BW, CE_RX_TONE, CE_TX_TONE, CE_VOX,
-       CE_BURST, CE_CC, CE_TS, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
+       CE_BURST, CE_CC, CE_TS, CE_BP_SLOT, CE_BP_KEY, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
        CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
 
 static channel_t ced_ch;		// what the screen shows (the working copy when editing)
-static uint16_t ced_num;		// its number, 0 = no such channel
+static uint16_t ced_num;       // its number, 0 = no such channel
+#if CONFIG_DMR_PRIVACY
+static uint8_t ced_bp_slot, ced_bp_slot_orig;
+static uint16_t ced_bp_key, ced_bp_key_orig;
+static bool ced_bp_key_dirty;
+static void ced_bp_load(uint16_t channel)
+{
+    ced_bp_slot = ui_svc_hk6b_bp_slot_get(channel);
+    ced_bp_slot_orig = ced_bp_slot;
+    ced_bp_key = ced_bp_slot >= 1u && ced_bp_slot <= 4u ?
+        ui_svc_hk6b_bp_key_get(ced_bp_slot) : 0u;
+    ced_bp_key_orig = ced_bp_key;
+    ced_bp_key_dirty = false;
+}
+#endif
 #if CONFIG_CHANNEL_EDIT
 static uint16_t ced_src;		// the stored channel it was read from (a copy's source), 0 = none (the VFO)
 #endif
@@ -2782,6 +2796,10 @@ static bool ced_changed(uint8_t r)
 	}
 	if (r >= CE_ZONES)
 		return false;
+#if CONFIG_DMR_PRIVACY
+    if (r == CE_BP_SLOT) return ced_bp_slot != ced_bp_slot_orig;
+    if (r == CE_BP_KEY) return ced_bp_key_dirty;
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 	if (r == CE_CODE || r == CE_RATE)
 		return ced_air_changed(r);
@@ -2900,6 +2918,12 @@ static void ced_build(void)
 	for (uint8_t r = 0; r < CE_COUNT; r++) {
 		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST;
 		bool dmr_only = r >= CE_CC && r <= CE_ALIAS2;
+#if CONFIG_DMR_PRIVACY
+        if ((r == CE_BP_SLOT || r == CE_BP_KEY) &&
+            (!CONFIG_CHANNEL_EDIT || !ui_svc_hk6b_bp_available())) continue;
+#else
+        if (r == CE_BP_SLOT || r == CE_BP_KEY) continue;
+#endif
 		bool tone = r == CE_RX_TONE || r == CE_TX_TONE;
 		// P25 and NXDN: no sub-audio tones or width; of the digital rows the talk target and unit ID, P25's
 		// talkaround; the NAC or RAN, NXDN's rate
@@ -2947,6 +2971,9 @@ static void chinfo_enter(void)
 		zone_copy_name(name, ced_ch.name);
 		strcpy(ced_ch.name, name);
 		ced_orig = ced_ch;
+#if CONFIG_DMR_PRIVACY
+        ced_bp_load(src);
+#endif
 		return;
 	}
 	ced_new = ced_new || ced_into;
@@ -2957,6 +2984,9 @@ static void chinfo_enter(void)
 		ced_from_view();
 		ced_air_read(ced_src, &cv->ch);
 		ced_orig = ced_ch;
+#if CONFIG_DMR_PRIVACY
+        ced_bp_load(ced_src);
+#endif
 		return;
 	}
 	ced_src = ced_num;
@@ -2966,6 +2996,9 @@ static void chinfo_enter(void)
 	ced_air_read(ced_num, &ced_ch);
 #if CONFIG_CHANNEL_EDIT
 	ced_orig = ced_ch;
+#if CONFIG_DMR_PRIVACY
+    ced_bp_load(ced_num);
+#endif
 #endif
 }
 
@@ -3100,7 +3133,7 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		TRN(WORD_RX_ONLY, "RX only"), TRN(CHAN_LABEL_BANDWIDTH, "Bandwidth"),
 		TRN(CHAN_LABEL_RX_TONE, "RX CTCSS/DCS"), TRN(CHAN_LABEL_TX_TONE, "TX CTCSS/DCS"), TRX(WORD_VOX, "VOX"),
 		TRN(WORD_TONE_BURST, "Tone burst"), TRN(CHAN_LABEL_COLOR_CODE, "Color code"),
-		TRN(LABEL_TIMESLOT, "Timeslot"), TRN(CHAN_LABEL_TX_CONTACT, "TX contact"),
+		TRN(LABEL_TIMESLOT, "Timeslot"), TR_NONE, TR_NONE, TRN(CHAN_LABEL_TX_CONTACT, "TX contact"),
 		TRN(CHAN_LABEL_RX_GROUP_LIST, "RX group list"), TRN(CHAN_LABEL_OWN_ID, "Own ID"),
 		TRN(CHAN_LABEL_DIRECT_MODE, "Direct mode"), TRN(CHAN_LABEL_TALK_PERMIT_BEEPS, "Talk permit beeps"),
 		TRN(CHAN_LABEL_TALKER_ALIAS_TS1, "Talker alias TS1"),
@@ -3120,7 +3153,8 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 	if (ced_changed(r))
 		it->flags |= UI_ITEM_TEMP;
 #endif
-	str_copy(it->label, sizeof it->label, r == CE_DMO && ced_is_p25(ch) ? TR(CHAN_LABEL_TALKAROUND, "Talkaround") :
+	str_copy(it->label, sizeof it->label, r == CE_BP_SLOT ? "BP slot" :
+        r == CE_BP_KEY ? "BP key" : r == CE_DMO && ced_is_p25(ch) ? TR(CHAN_LABEL_TALKAROUND, "Talkaround") :
 		r == CE_CODE && ced_is_nxdn(ch) ? "RAN" : tr(labels[r]));
 #if CONFIG_ZONE_SHARE
 	if (r == CE_SHARE && !(feats() & UI_FEAT_ZONE_SHARE))
@@ -3231,6 +3265,20 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 	case CE_TS:
 		sb_u32(&b, ch->timeslot, 1);
 		break;
+#if CONFIG_DMR_PRIVACY
+    case CE_BP_SLOT:
+        if (ced_bp_slot == 0u) sb_str(&b, "Global");
+        else if (ced_bp_slot == 255u) sb_str(&b, "Off");
+        else if (ced_bp_slot == 254u) sb_str(&b, "Invalid map");
+        else { sb_str(&b, "Slot "); sb_u32(&b, ced_bp_slot, 1); }
+        break;
+    case CE_BP_KEY:
+        if (ced_bp_slot < 1u || ced_bp_slot > 4u) sb_str(&b, "Select BP slot");
+        else if (editing) sb_u32(&b, (uint32_t)ced_val, 1);
+        else if (ced_bp_key == 0u) sb_str(&b, "Empty");
+        else sb_u32(&b, ced_bp_key, 1);
+        break;
+#endif
 #if CONFIG_DMR
 	case CE_CONTACT: {
 		static contact_t c;
@@ -3341,6 +3389,11 @@ static bool ced_write(uint16_t num, bool as_new)
 	if ((ced_is_p25(&ced_ch) || ced_is_nxdn(&ced_ch)) && (ced_air_changed(CE_CODE) || ced_air_changed(CE_RATE)))
 		return ui_svc_write_channel_air(num, &ced_ch, ced_src, &ced_air);
 #endif
+#if CONFIG_DMR_PRIVACY
+    if (ced_ch.mode == RADIO_MODE_DMR)
+        return ui_svc_write_channel_bp(num, &ced_ch, ced_src, ced_bp_slot,
+                                       ced_bp_key_dirty, ced_bp_key);
+#endif
 	return ui_svc_write_channel(num, &ced_ch, ced_src);
 }
 
@@ -3377,6 +3430,11 @@ static void ced_save(bool as_new)
 	ced_src = num;
 	ui_frame()->arg = num;
 	ced_orig = ced_ch;
+#if CONFIG_DMR_PRIVACY
+    ced_bp_slot_orig = ced_bp_slot;
+    ced_bp_key_orig = ced_bp_key;
+    ced_bp_key_dirty = false;
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 	ced_air_orig = ced_air;
 #endif
@@ -3416,6 +3474,13 @@ static void ced_spin(int dir)
 		ced_val = (ced_val + dir + n) % n;
 		break;
 	}
+#if CONFIG_DMR_PRIVACY
+    case CE_BP_KEY:
+        ced_val = ced_val + dir;
+        if (ced_val < 1) ced_val = 255;
+        if (ced_val > 255) ced_val = 1;
+        break;
+#endif
 	case CE_CC:
 		ced_val = (ced_val + dir + 16) % 16;
 		break;
@@ -3491,8 +3556,16 @@ static void ced_digit(char d)
 		// An NXDN RAN is typed as a color code
 		// fall through
 	case CE_CC:
-	case CE_TOT: {
-		int32_t hi = ced_edit == CE_CC ? 15 : ced_edit == CE_CODE ? CE_RAN_N - 1 : CE_TOT_MAX;
+	case CE_TOT:
+#if CONFIG_DMR_PRIVACY
+    case CE_BP_KEY:
+#endif
+    {
+		int32_t hi = ced_edit == CE_CC ? 15 : ced_edit == CE_CODE ? CE_RAN_N - 1 :
+#if CONFIG_DMR_PRIVACY
+            ced_edit == CE_BP_KEY ? 255 :
+#endif
+            CE_TOT_MAX;
 		v = ced_typed ? v : d - '0';
 		ced_val = v > hi ? d - '0' : v;
 		ced_typed = true;
@@ -3579,6 +3652,16 @@ static void ced_commit(void)
 	case CE_POWER:
 		c->power = ced_val >= board.power_count ? CODEPLUG_POWER_DEFAULT : (uint8_t)ced_val;
 		break;
+#if CONFIG_DMR_PRIVACY
+    case CE_BP_KEY:
+        if (ced_val < 1 || ced_val > 255) {
+            ui_toast("BP key: 1 to 255");
+            return;
+        }
+        ced_bp_key = (uint16_t)ced_val;
+        ced_bp_key_dirty = ced_bp_key != ced_bp_key_orig;
+        break;
+#endif
 	case CE_CC:
 		c->color_code = (uint8_t)ced_val;
 		break;
@@ -3747,6 +3830,29 @@ static void chinfo_select(uint16_t i, bool hold)
 #endif
 #endif
 	case CE_TS: c->timeslot = c->timeslot == 2 ? 1 : 2; break;
+#if CONFIG_DMR_PRIVACY
+    case CE_BP_SLOT: {
+        if (ced_bp_slot == 254u) { ui_toast("BP map invalid: use CPS backup"); break; }
+        if (ced_bp_key_dirty) { ui_toast("Save BP key before switching slot"); break; }
+        const uint8_t values[] = { 0u, 255u, 1u, 2u, 3u, 4u };
+        unsigned p = 0;
+        while (p < sizeof values && values[p] != ced_bp_slot) p++;
+        ced_bp_slot = values[(p + 1u) % (sizeof values)];
+        ced_bp_key = ced_bp_slot >= 1u && ced_bp_slot <= 4u ?
+            ui_svc_hk6b_bp_key_get(ced_bp_slot) : 0u;
+        ced_bp_key_orig = ced_bp_key;
+        break;
+    }
+    case CE_BP_KEY:
+        if (ced_bp_slot < 1u || ced_bp_slot > 4u) {
+            ui_toast("Choose Slot 1-4 first"); break;
+        }
+        ced_edit = r;
+        ced_val = ced_bp_key != 0u ? ced_bp_key : 1u;
+        ced_typed = false;
+        ui_toast("Shared key: other channels affected");
+        break;
+#endif
 #if CONFIG_DMR
 	case CE_CONTACT: ui_push(SCR_CHPICK, 0); break;
 	case CE_LIST: ui_push(SCR_CHPICK, 1); break;
@@ -7067,6 +7173,7 @@ uint8_t ui_set_item_count(uint8_t g)
 static const char *set_name(const set_item_t *s, bool english)
 {
 	// Labels are deliberately unambiguous even before a translation catalog is updated.
+	if (s->id == UI_SET_PRIVACY_KEY) return "BP slot 1";
 	if (s->id == UI_SET_HK6B_BP_KEY_2) return "BP slot 2";
 	if (s->id == UI_SET_HK6B_BP_KEY_3) return "BP slot 3";
 	if (s->id == UI_SET_HK6B_BP_KEY_4) return "BP slot 4";

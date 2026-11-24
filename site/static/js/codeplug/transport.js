@@ -119,6 +119,8 @@ export function changes(want, have, ranges, gap = 16) {
 
 // --- Over the radio's codeplug interface ---
 
+import { readBpKeys, writeBpKey } from "./hk6b_bp_link.js";
+
 export class CpsSerial {
 	// stream: a SerialStream (or a simulated one); cable: a programming cable at 115200 baud, where a 32 KB read
 	// takes about 3 s
@@ -135,6 +137,9 @@ export class CpsSerial {
 		this.compact = false;	// the radio reads a format C ID database (iddb-compact.md)
 		this.moved = 0;		// bytes the reads took from the radio (not blank or cached blocks): its read rate
 	}
+
+	async readBpKeys() { return readBpKeys(this.link); }
+	async writeBpKey(slot, key) { return writeBpKey(this.link, slot, key); }
 
 	// Which radio answers, matched by the board name it reports to radios.json's codeplug.names. No answer is told
 	// apart by what the port gave (link.js whyNoAnswer()): another open firmware that gives its radio info, or bytes

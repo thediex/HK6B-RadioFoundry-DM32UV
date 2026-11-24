@@ -39,7 +39,8 @@ enum {
 	DL_CMD_CPKV		= 0x23,	// a key of the codeplug settings area: read, write, remove (debuglink_cpkv.c, 3.27)
 	DL_CMD_AIR		= 0x24,	// the air interface on the bench: tap, session, RX, TX (CONFIG_AIR_RAW; debuglink_air.c, 3.28)
 	DL_CMD_SUPPORT		= 0x25,	// the support info: source, hardware, image hash (CONFIG_SUPPORT_INFO; debuglink_support.c, 3.29)
-	DL_CMD_SATELLITE	= 0x26,	// selected satellite TLE records (debuglink_satellite.c; CONFIG_SATELLITE_TLE, 3.30)
+	DL_CMD_SATELLITE	= 0x26,
+	DL_CMD_HK6B_BP	= 0x27,	// HK6B V05 P117: four Motorola BP slots over the local debug link	// selected satellite TLE records (debuglink_satellite.c; CONFIG_SATELLITE_TLE, 3.30)
 };
 
 // DL_CMD_T3 operations (first payload byte; docs/spec/debuglink.md 3.26). Little endian
@@ -68,6 +69,10 @@ enum {
 	DL_T3_SUPL = 22,	// supplementary user data offered with each call: UDT_Format u8, then 0-46 octets (none: off)
 	DL_T3_DIAL = 23,	// the digits a call through a dialing gateway sends: 0-44 of "0-9*#" (none: off)
 };
+
+// HK6B BP operation: GET [1] -> four (type u8, key u16 LE) records; SET [2, slot 1..4, key u8]
+// All operations require firmware with CONFIG_DMR_PRIVACY, SET only while the radio is idle.
+enum { DL_HK6B_BP_GET = 1, DL_HK6B_BP_SET = 2 };
 
 // DL_CMD_CPKV operations (first payload byte, then the key u16; docs/spec/debuglink.md 3.27)
 enum {

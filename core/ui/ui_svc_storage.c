@@ -40,6 +40,8 @@
 #endif
 #if CONFIG_DMR_PRIVACY
 #include "dmr/dmrPrivacy.h"
+#include "radio/hk6b_privacy_kv.h"
+#include "radio/hk6b_privacy_map_edit.h"
 #endif
 #if CONFIG_POSITION
 #include "position/position.h"
@@ -780,6 +782,55 @@ static void save_failed(tr_id_t why)
 	ui_notify(&ev);
 }
 
+#if CONFIG_DMR_PRIVACY
+// P116: Shared format with the CPS. Key values stay exclusively in settings_t.
+// Read errors are different from a missing map; never replace malformed data.
+static bool hk6b_bp_map_read(hk6b_privacy_kv_map_t *map)
+{
+    uint8_t bytes[HK6B_PRIVACY_KV_SIZE + 1u];
+    int n = codeplug_kv_get(HK6B_PRIVACY_KV_KEY, bytes, sizeof bytes);
+    *map = (hk6b_privacy_kv_map_t){0};
+    return n < 0 || (n <= (int)HK6B_PRIVACY_KV_SIZE &&
+                     hk6b_privacy_kv_parse(map, bytes, (size_t)n));
+}
+
+bool ui_svc_hk6b_bp_available(void) { return true; }
+
+uint8_t ui_svc_hk6b_bp_slot_get(uint16_t number)
+{
+    hk6b_privacy_kv_map_t map;
+    if (number == 0 || number > CODEPLUG_CHANNELS_MAX || !hk6b_bp_map_read(&map))
+        return 254u;
+    return hk6b_privacy_kv_slot(&map, number);
+}
+
+uint16_t ui_svc_hk6b_bp_key_get(uint8_t slot)
+{
+    if (slot < 1 || slot > 4) return 0;
+    settings_t st;
+    settings_read(&st);
+    unsigned i = slot - 1u;
+    return st.privacy_type[i] == DMR_PRIVACY_MOTOROLA_BP && st.privacy_key[i] <= 255u ?
+            (uint16_t)st.privacy_key[i] : 0;
+}
+
+static bool hk6b_bp_map_write(uint16_t channel, uint8_t slot)
+{
+    hk6b_privacy_kv_map_t map;
+    if (!hk6b_bp_map_read(&map)) return false;
+    if (!hk6b_privacy_map_change(&map, channel, slot)) return false;
+    if (map.count == 0u) return codeplug_kv_remove(HK6B_PRIVACY_KV_KEY);
+    uint8_t bytes[HK6B_PRIVACY_KV_SIZE] = { HK6B_PRIVACY_KV_VERSION, map.count };
+    for (unsigned j = 0; j < map.count; ++j) {
+        unsigned o = 2u + 3u * j;
+        bytes[o] = (uint8_t)map.channel[j];
+        bytes[o + 1u] = (uint8_t)(map.channel[j] >> 8);
+        bytes[o + 2u] = map.slot[j];
+    }
+    return codeplug_kv_set(HK6B_PRIVACY_KV_KEY, bytes, (uint16_t)(2u + 3u * map.count));
+}
+#endif
+
 // What the job writes: a copy of the radio's view taken when the UI asked (the job runs up to 100 ms later), and the
 // talk target for a permanent one. Only the UI task fills it, and only while no job is pending
 static struct {
@@ -800,6 +851,12 @@ static struct {
 	};
 	uint32_t id;		// the talk target's, or the radio's own DMR ID
 	bool private_call;
+#if CONFIG_DMR_PRIVACY
+    bool bp_write;
+    bool bp_change_key;
+    uint8_t bp_slot;
+    uint16_t bp_key;
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 	bool air_set;		// write_channel_job: air is the channel's block
 	ui_air_conv_t air;
@@ -1277,13 +1334,41 @@ static void write_channel_job(void *ctx)
 		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
 		return;
 	}
+#if CONFIG_DMR_PRIVACY
+    if (job.bp_write) {
+        // The channel is now written. A failure here is reported rather than
+        // silently leaving a channel using the wrong BP slot.
+        if (!hk6b_bp_map_write(job.channel, job.bp_slot)) {
+            save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+            return;
+        }
+        if (job.bp_change_key && job.bp_slot >= 1u && job.bp_slot <= 4u) {
+            uint8_t id = job.bp_slot == 1u ? UI_SET_PRIVACY_KEY :
+                  (uint8_t)(UI_SET_HK6B_BP_KEY_2 + job.bp_slot - 2u);
+            if (job.bp_slot == 1u) {
+                if (!ui_svc_setting_set(UI_SET_PRIVACY_TYPE, DMR_PRIVACY_MOTOROLA_BP)) {
+                    save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+                    return;
+                }
+            }
+            if (!ui_svc_setting_set(id, job.bp_key)) {
+                save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+                return;
+            }
+        }
+    }
+#endif
 	if (job.temp != 0) {
 		radio_req_clear_temporary();
 	}
 }
 
 // conv: the block of a P25 or NXDN channel (the channel editor's), NULL: none given
-static bool write_channel_post(uint16_t number, const channel_t *ch, uint16_t from, const void *conv)
+static bool write_channel_post(uint16_t number, const channel_t *ch, uint16_t from, const void *conv
+#if CONFIG_DMR_PRIVACY
+                               , bool bp_write, uint8_t bp_slot, bool bp_change_key, uint16_t bp_key
+#endif
+                               )
 {
 	if (number == 0 || number > CODEPLUG_CHANNELS_MAX || job_busy()) {
 		return false;
@@ -1293,6 +1378,12 @@ static bool write_channel_post(uint16_t number, const channel_t *ch, uint16_t fr
 	job.temp = !ui_svc_view.vfo && ui_svc_view.channel_number == number && ui_svc_view.temporary;	// here: drop the temporary changes after it
 	job.now = *ch;
 	job.id = from;
+#if CONFIG_DMR_PRIVACY
+    job.bp_write = bp_write;
+    job.bp_slot = bp_slot;
+    job.bp_change_key = bp_change_key;
+    job.bp_key = bp_key;
+#endif
 #if CONFIG_P25 || CONFIG_NXDN
 	job.air_set = conv != NULL;	// before the post: the job may run at once on its own task
 	if (conv != NULL)
@@ -1305,13 +1396,41 @@ static bool write_channel_post(uint16_t number, const channel_t *ch, uint16_t fr
 
 bool ui_svc_write_channel(uint16_t number, const channel_t *ch, uint16_t from)
 {
-	return write_channel_post(number, ch, from, NULL);
+	return write_channel_post(number, ch, from, NULL
+#if CONFIG_DMR_PRIVACY
+        , false, 0u, false, 0u
+#endif
+    );
 }
+
+#if CONFIG_DMR_PRIVACY
+bool ui_svc_write_channel_bp(uint16_t number, const channel_t *ch, uint16_t from,
+                             uint8_t slot, bool change_key, uint16_t key)
+{
+    if (ch == NULL || ch->mode != RADIO_MODE_DMR ||
+        !(slot == 0u || slot == 255u || (slot >= 1u && slot <= 4u)) ||
+        (change_key && (slot < 1u || slot > 4u || key < 1u || key > 255u)))
+        return false;
+    // Check capacity and validity before changing the channel.
+    hk6b_privacy_kv_map_t map;
+    if (!hk6b_bp_map_read(&map)) return false;
+    if (slot != 0u) {
+        bool exists = false;
+        for (unsigned i = 0; i < map.count; ++i) exists |= map.channel[i] == number;
+        if (!exists && map.count >= HK6B_PRIVACY_KV_MAX) return false;
+    }
+    return write_channel_post(number, ch, from, NULL, true, slot, change_key, key);
+}
+#endif
 
 #if CONFIG_P25 || CONFIG_NXDN
 bool ui_svc_write_channel_air(uint16_t number, const channel_t *ch, uint16_t from, const ui_air_conv_t *conv)
 {
-	return write_channel_post(number, ch, from, conv);
+	return write_channel_post(number, ch, from, conv
+#if CONFIG_DMR_PRIVACY
+        , false, 0u, false, 0u
+#endif
+    );
 }
 #endif
 
