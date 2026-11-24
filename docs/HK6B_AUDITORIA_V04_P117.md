@@ -110,15 +110,25 @@ La tabla refleja la declaración explícita del propietario sobre su radio. No a
 El historial Git demuestra que P117 se construyó sobre V04 mediante dos commits y que no eliminó rutas en ese intervalo. El inventario del código confirma que las funciones NXDN/OAA y el historial V04 conviven con la incorporación de Motorola Basic Privacy y el CPS independiente. La validación física acumulativa está confirmada por el propietario. La siguiente evolución debe partir de P117, preservando todos los componentes existentes.
 
 
-## 8. Verificación automatizada de este cambio documental
+## 8. Pruebas de regresión HK6B y alcance de CI
 
-El Pull Request de documentación se procesa mediante `.github/workflows/pr-tests.yml`. El clasificador de cambios identifica los archivos de esta rama como documentación, por lo que:
+Se añadió `tests/host/hk6bPrivacyMapTest.c` y se registró en `tests/host/Makefile`. La prueba cubre los helpers independientes de la personalización:
 
-- El trabajo `changes` finalizó correctamente.
-- El trabajo `unit tests` se omite porque no se modificaron fuentes ni pruebas.
-- La matriz de compilación de firmware se omite porque no se modificaron fuentes ni empaquetado.
-- El trabajo `checks` ejecuta los controles Python/licencias y, al detectar documentación, genera el manual PDF.
-- En la consulta realizada durante esta revisión, `checks` seguía en ejecución; no se registra como aprobado hasta que GitHub publique su conclusión.
-- La omisión de pruebas unitarias y compilación es el comportamiento previsto para un PR exclusivamente documental; no constituye una nueva validación de firmware.
+- Parser del mapa: versión, tamaño, límites de canal, ranuras válidas, duplicados y entradas truncadas.
+- Editor: insertar, actualizar, borrar, compactar, capacidad máxima y garantía de no modificar el mapa ante errores.
+- Caché: lectura inicial, reutilización por serial, invalidación, registro malformado, ausencia de registro y reset.
+- Guardia de aplicación diferida: estado completamente inactivo y bloqueo individual por PTT, DMR keyed, TX sin PTT, hotspot, SFR, trunking, datos, roaming y emergencia.
 
-La comprobación automatizada de esta documentación y la validación física de P117 son evidencias distintas. No presentar la primera como prueba de radio ni la segunda como resultado de CI.
+La prueba no modifica el firmware ni sus algoritmos; agrega cobertura host de los componentes HK6B existentes. No reemplaza las pruebas físicas del operador.
+
+### Ejecución CI
+
+El workflow `.github/workflows/pr-tests.yml` clasifica los cambios de `tests/host/` como cambios de código/pruebas. Por eso, el PR ejecuta:
+
+- `unit tests`: cobertura host bajo ASan/UBSan, herramientas bench y galería UI.
+- `firmware (Arm)` y `firmware (C-SKY)`: compilación y comprobaciones de tamaño.
+- `checks`: controles Python/licencias y generación del manual PDF por los cambios documentales.
+
+El run más reciente observado es `45513688702` y estaba en ejecución al cerrar esta revisión. No se declara aprobado hasta que GitHub publique el resultado final de cada job. Los runs anteriores fueron cancelados al llegar nuevos commits al PR y no se consideran resultados válidos de regresión.
+
+La CI verifica compilación/pruebas host y builds de firmware; no instala ni prueba el binario en el DM-32UV físico.
