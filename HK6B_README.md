@@ -1,40 +1,32 @@
 <!-- SPDX-License-Identifier: MIT -->
-# HK6B · RadioFoundry · DM-32UV · V03E
+# HK6B · RadioFoundry · DM-32UV · P117 acumulativo
 
-Personalización basada en [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry), sobre el commit de referencia `2093f64e`. Se preservan los avisos de licencia y autoría del proyecto upstream. Revisa `FORKING.md` y `LICENSE`.
+Personalización acumulativa basada en [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry), con evolución de V01 a V04 y P111/P113/P115/P116/P117. Se preservan los avisos de licencia y autoría del proyecto upstream. Revisa `FORKING.md` y `LICENSE`.
 
-## Qué hace esta variante
+## Qué incorpora esta variante
 
-- Interfaz de recepción NXDN adaptada a la pantalla real del Baofeng DM-32UV.
-- Alias NXDN Over-the-Air (OAA): durante una llamada válida muestra inicialmente el ID y después el alias reconstruido, dejando el ID como dato secundario.
-- Incremento de volumen del audio RX respecto de la versión de referencia; caracterizado por el propietario como +6 dB.
-- Conserva la navegación y los modos del firmware, incluido Dual Watch (la visualización del alias en cada panel dual todavía necesita comprobación física específica).
-- No añade descifrado de voz ni nuevas claves; la voz y la lógica de privacidad siguen perteneciendo a RadioFoundry.
+- Ajustes de audio y evolución de la interfaz RX.
+- NXDN: recepción de alias Over-the-Air (OAA), presentación inicial del ID y posterior alias, manteniendo el ID como referencia.
+- Historial NXDN independiente de hasta tres interlocutores, con alias/ID, destino y antigüedad; evita duplicar una llamada continua.
+- Motorola Basic Privacy: selector global/desactivado/ranuras 1–4, asociación de ranura por canal y edición/persistencia de claves en el radio.
+- CPS independiente: consulta y modificación de cuatro claves BP mediante Web Serial, con confirmación y relectura.
+- Conserva las demás funciones heredadas del firmware RadioFoundry.
 
-**Estado de validación**: V03E se compiló y fue flasheado en una unidad DM-32UV; se comprobó en una fotografía que el alias se mostraba después del ID. No hay garantía para otras revisiones o estaciones.
+**Estado de validación**: el propietario confirma que las funciones acumuladas hasta P117 funcionan en su Baofeng DM-32UV y han sido comprobadas físicamente. Esta evidencia corresponde al equipo del propietario.
 
 ## Guías esenciales
 
-- [Contexto para asistentes y nuevas conversaciones](HK6B_AI_CONTEXT.md)
+- [Contexto de ingeniería acumulativo](HK6B_AI_CONTEXT.md)
 - [Compilación, instalación y recuperación](docs/HK6B_INSTALL_WINDOWS.md)
-- [Registro de versiones, límites y evidencia](docs/HK6B_VERSIONES.md)
+- [Registro de versiones y evidencia](docs/HK6B_VERSIONES.md)
+- [Auditoría de diferencias V04→P117](docs/HK6B_AUDITORIA_V04_P117.md)
 - [Reglas de desarrollo upstream](AGENTS.md)
 - [Licencias y condiciones de bifurcación](FORKING.md)
 
-## Primer uso en un PC nuevo
+## Preservación
 
-```powershell
-# En el PC nuevo, con acceso al repositorio privado:
-git clone --recurse-submodules <URL-DEL-REPOSITORIO> HK6B-RadioFoundry
-cd HK6B-RadioFoundry
-
-# De forma local, copia el archivo de fábrica lícito a codecs/ (no lo publiques).
-.\scripts\HK6B_VERIFICAR.ps1
-.\scripts\HK6B_COMPILAR.ps1
-```
-
-**Firmware flasheable**: la copia exacta probada se conserva por separado en el ZIP privado `HK6B-V03E-PAQUETE-PORTATIL.zip`. Ni el BIN con códec, ni la imagen original del fabricante, ni los WAV, ni los codeplugs se incluyen en GitHub.
+Los binarios con códec, firmware original, codeplugs personales, claves, WAV, respaldos y datos reales se conservan fuera del repositorio. No publicar información privada del equipo.
 
 ## Línea de evolución
 
-V01 volumen → V02/V03C interfaz → V03D banco OAA → **V03E alias OAA probado físicamente** → V04 historial y caché de alias (no implementados).
+V01 audio → V02/V03C interfaz → V03D/V03E NXDN OAA y alias → V04 historial de tres interlocutores → P111/P113 privacidad BP → P115 asociación por canal y ranuras → P116 edición desde radio → **P117 CPS Web Serial y panel independiente**.
