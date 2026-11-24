@@ -1,56 +1,94 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Contexto reutilizable para una conversación nueva o agentes de programación
+# HK6B RadioFoundry DM-32UV — contexto de ingeniería acumulativo
 
-Este archivo es un **handoff de ingeniería**: antes de cambiar código, lee también `AGENTS.md`, `FORKING.md`, `HK6B_README.md` y `docs/HK6B_INSTALL_WINDOWS.md`. Las reglas de seguridad/licencia de RadioFoundry upstream siguen vigentes.
+Este handoff debe leerse antes de modificar el proyecto. También revisar `AGENTS.md`, `FORKING.md`, `HK6B_README.md`, `docs/HK6B_INSTALL_WINDOWS.md` y `docs/HK6B_VERSIONES.md`. Respetar las reglas y licencias de RadioFoundry upstream.
 
-## Identidad y estado actual
+## Identidad y estado
 
-- Proyecto local: `C:\DM32UV\RadioFoundry-HK6B`. Modelo compatible declarado: `dm32`, Baofeng DM-32UV, pantalla color aprox. 240×320.
-- Base Git indicada por el usuario en la compilación: `2093f64e` (imagen informa `2093f64e-dirty` antes de guardar las modificaciones como commit).
-- Nombre de versión funcional: **HK6B-V03E**. La referencia probada físicamente es el binario del propietario en su paquete privado, SHA256 `DA6183D3DF5E2E145F18FC8451AEFEE2C66831AAF55DFCB930A52C51988FFA7B`.
-- El código del repositorio, cuando se publique el commit, incorpora directamente las modificaciones, NO requiere aplicar parches antiguos V01–V03E.
+- Equipo de referencia: Baofeng DM-32UV, placa `dm32`, pantalla color 240×320.
+- Repositorio: `thediex/HK6B-RadioFoundry-DM32UV`.
+- Rama funcional acumulativa revisada: `hk6b-v05-p117`.
+- Commit P117: `5a666b04a346f113c7f6f8d59886a6a54a2e2a4f`.
+- El propietario confirma expresamente que las funciones acumuladas hasta P117 funcionan en su radio y han sido comprobadas físicamente.
+- La rama de documentación `hk6b-v05-p117-docs-audit` se usa para corregir el registro y el handoff sin tocar la lógica funcional.
 
-## Funciones comprobadas
+## Regla esencial: evolución acumulativa
 
-1. Audio de RX con aumento caracterizado como +6 dB en el equipo del propietario.
-2. UI RX NXDN reorganizada: muestra ID como respaldo y alias como dato principal tras recibir OAA. Se ha comprobado en hardware real la transición ID → alias.
-3. NXDN96 y recepción en la configuración actual del equipo; no modificar ni publicar valores operativos de canales, claves ni codeplugs.
-4. RadioFoundry ha conservado su funcionalidad principal. Dual Watch existe, pero **no atribuir una validación de alias dual que no se realizó**.
+P117 NO es una implementación aislada. Es la continuación del trabajo previo y debe conservarlo:
 
-## Código a consultar para V03E
+1. V01: ajuste de volumen RX.
+2. V02/V03C: evolución visual y pantalla de recepción.
+3. V03D: integración de señalización OAA.
+4. V03E: alias NXDN recibido por OAA; se presenta el ID inicialmente y luego el alias, conservando el ID como referencia.
+5. V04: historial NXDN independiente con los tres interlocutores más recientes, alias/ID, destino y antigüedad; deduplicación de una llamada continua.
+6. P111: protecciones de privacidad TX y aplicación diferida de cambios.
+7. P113: selección de Motorola Basic Privacy Global/Off/ranuras 1–4.
+8. P115: selección de ranura BP por canal y edición/persistencia de ranuras en el radio.
+9. P116: edición en el equipo de la asociación BP por canal y ranura, advertencia de clave compartida y persistencia tras confirmar.
+10. P117: protocolo CPS Web Serial para leer/modificar las cuatro claves BP, con confirmación y relectura, y panel CPS independiente.
 
-- `core/nxdn/nxdn_call.c`, `core/nxdn/nxdn.h`: reconstrucción de fragmentos OAA y estado de llamada.
-- `core/nxdn/nxdn_engine.c`: alcance de grupo/RAN y estado del receptor.
-- `core/radio/radio_nxdn.c`, `core/radio/radio_nxdn.h`: transferencia de alias hacia la vista radio.
-- `core/ui/ui_screens.c`: presentación gráfica en modo individual/dual.
-- `core/dmr/ambe/ambeVoice.c`, `core/dmr/ambe/ambeVoice.h`, `tests/host/ambeVoiceTest.c`: cambios históricos del audio.
-- `tests/host/nxdnTest.c`: pruebas relacionadas con NXDN.
+P116 es una etapa funcional incluida en la evolución P115→P117; no existe como commit separado en la comparación Git disponible. No crear una historia Git ficticia para P116.
 
-## Límites conocidos; no inventar avances
+## Validación física comunicada por el propietario
 
-- Alias OAA se ha observado en **una** unidad física; CRC propietario interno no se declaró plenamente validado. La aceptación se basa en señalización y el contexto de llamada que el firmware ya selecciona.
-- No hay historial NXDN ni base de datos persistente de alias implementados en V03E.
-- La memoria de DM-32UV está muy ajustada: en una compilación V03D previa se midió RAM 206768/211456 B (97,78%); volver a medir V03E en cada compilación. No se debe extrapolar el valor exacto.
-- La reconstrucción no es descifrado de voz ni altera la seguridad de comunicaciones.
-- Nunca publicar claves, códigos de programación, audios de conversaciones, datos personales, código de fabricante ni binarios con códec integrado.
+El propietario confirma que las funciones acumuladas están funcionando en su DM-32UV. Esta es evidencia de uso físico reportada directamente por el operador. Mantener esa afirmación en la documentación; no degradarla a «solo simulada» ni declarar funciones pendientes basándose únicamente en textos históricos desactualizados.
 
-## Herramientas, compilación y verificación
+Separar cuidadosamente:
+- Validación física comunicada por el propietario.
+- Pruebas automatizadas host/SIL/UI simulator.
+- Pruebas HIL registradas en el repositorio.
+- Aspectos no cubiertos por una prueba automatizada concreta.
 
-Contenedor confirmado por el usuario:
+No inventar resultados, fechas, equipos adicionales ni matrices de prueba que no estén registradas.
 
-```powershell
-docker run --rm -v "${PWD}:/work" -w /work ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b make -j4 BOARD=dm32 CONFIG_LANG_DEFAULT_ES=y RFOUNDRY_PRESET=full
-```
+## NXDN, OAA e historial
 
-La imagen flasheable se genera como `build/dm32/rfoundry_dm32_codec.bin` cuando el archivo de códec original autorizado está localmente en `codecs/` y es reconocido. No confundir `rfoundry_dm32.bin` (sin códec) con el binario integrado. El hash de una nueva compilación puede variar.
+Archivos principales:
+- `core/nxdn/nxdn_call.c`, `core/nxdn/nxdn.h`: recepción y reconstrucción de OAA.
+- `core/radio/radio_nxdn.c`, `core/radio/radio_nxdn.h`: estado NXDN, ID origen/destino y alias.
+- `core/ui/ui_app.c`: historial RAM de tres entradas, deduplicación y actualización de alias.
+- `core/ui/ui_screens.h`: `UI_NXDN_HISTORY_MAX 3` y estructura del historial.
+- `core/ui/ui_screens.c`: presentación de llamada, alias/ID, TG/ID destino y antigüedad.
 
-## Próximos trabajos recomendados
+La lógica existente restringe la presentación/aceptación del alias al contexto de llamada configurado en el código (grupo/RAN y demás condiciones). No relajar esos controles sin una razón técnica demostrada. El historial es RAM y no debe describirse como persistente después del apagado.
 
-- V04: historial NXDN aislado de historial DMR, mostrando alias/ID/TG/tiempo, con RAM mínima.
-- Comprobar la presentación de alias durante Dual Watch y limpiar referencias al cambiar de transmisor/grupo/RAN.
-- Tests con señalización legítima de laboratorio (evitar material de terceros y nunca alterar motor de privacidad).
-- Automatización de builds en GitHub Actions **sin el códec**; no usar secretos para subir imágenes de fabricante.
+## Motorola Basic Privacy P115–P117
 
-## Instrucción para otro asistente
+Archivos principales:
+- `core/radio/hk6b_privacy_cache.h`
+- `core/radio/hk6b_privacy_effective.h`
+- `core/radio/hk6b_privacy_guard.h`
+- `core/radio/hk6b_privacy_kv.h`
+- `core/radio/hk6b_privacy_map_edit.h`
+- `core/radio/radio_sm.c`
+- `core/settings/settings.c`, `core/settings/settings.h`
+- `core/ui/ui_menus.c`, `core/ui/ui_svc.h`, `core/ui/ui_svc_radio.c`, `core/ui/ui_svc_storage.c`, `core/ui/ui_svc_stub.c`
+- `core/debuglink/debuglink.c`, `core/debuglink/debuglink_proto.h`
+- CPS web generado: `cps-web/codeplug/index.html`; fuentes: `site/static/js/`.
 
-"Lee y respeta este archivo antes de analizar el proyecto. Comprueba el `git log`, `git status`, `git remote -v` y los archivos reales. Mantén V03E como checkpoint funcional y no reemplaces código probado por simulaciones. No supongas que puedes acceder al BIN propietario desde GitHub; pide el paquete privado solo si realmente necesitas flashear. Al proponer cambios, entrega diff reproducible, pruebas negativas y reversión."
+La privacidad básica Motorola no equivale a cifrado moderno. No publicar claves, codeplugs ni valores privados.
+
+## Comparación Git V04→P117
+
+- V04: `fba3d2e684d439ddda831092207304a157f79ac6`.
+- P115: `15febb409ef51de17a2449d4e9e9dd9f84d683c5`.
+- P117: `5a666b04a346f113c7f6f8d59886a6a54a2e2a4f`.
+- Dos commits después de V04.
+- 300 rutas modificadas: 289 añadidas, 11 modificadas, cero eliminadas.
+- 152.323 líneas añadidas y 52 eliminadas. El volumen incluye una gran cantidad de datos/documentación y archivos generados del CPS web; no confundirlo con código C nuevo.
+- Cambios funcionales de privacidad: cinco nuevos encabezados `hk6b_privacy_*.h`; modificaciones de `radio_sm.c`, settings, menús UI, almacenamiento, servicios UI y DebugLink.
+- CPS web independiente incorporado bajo `cps-web/`.
+
+## Reglas de preservación y trabajo
+
+- P117 es el punto acumulativo actual. No reintroducir versiones anteriores encima de él ni retirar funciones heredadas.
+- No modificar código probado para corregir exclusivamente documentación.
+- Antes de cualquier cambio funcional: revisar diff, estado Git, dependencias y puntos de recuperación; cambios pequeños y reversibles.
+- Mantener los binarios y datos personales fuera del repositorio: firmware de fábrica, BIN con códec, codeplugs, claves, WAV, respaldos y datos reales.
+- El binario V03E histórico validado se conserva fuera del repositorio; SHA256: `DA6183D3DF5E2E145F18FC8451AEFEE2C66831AAF55DFCB930A52C51988FFA7B`.
+- V04 se conserva como referencia Git `fba3d2e684d439ddda831092207304a157f79ac6`. El paquete de V04 reportó BIN validado SHA256 `00AB6E10...3464217B`; obtener el hash completo del paquete local antes de usarlo como verificación criptográfica.
+- No asumir que GitHub contiene firmware con códec o respaldos privados.
+
+## Próximo paso técnico
+
+Conservar P117 como base funcional. La auditoría de diferencias V04→P117 debe servir como inventario y mapa de regresión, no como motivo para reescribir NXDN o Motorola BP. Las siguientes modificaciones deben partir de la rama acumulativa actual y conservar todos sus hitos.
