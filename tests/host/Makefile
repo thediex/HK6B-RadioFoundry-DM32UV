@@ -31,7 +31,7 @@ RXSEEN  := $(CORE)/fec/rx_seen.c
 
 TSHARK  ?= $(firstword $(wildcard /Applications/Wireshark*.app/Contents/MacOS/tshark) $(shell command -v tshark))
 
-TESTS   := dmrFecTest dmrSoftBptcTest dmrSoftCombTest sfrTest dmrDataTest dmrDataServiceTest hotspotDataTest hotspotUplinkTest dmrPrivacyTest \
+TESTS   := dmrFecTest dmrSoftBptcTest dmrSoftCombTest sfrTest dmrDataTest dmrDataServiceTest hotspotDataTest hotspotUplinkTest dmrPrivacyTest hk6bPrivacyMapTest \
            ipGatewayTest ipGatewayTest16 ipGatewayTest31 ipGatewayTestShared ipGatewayTestAir440
 
 all: run
@@ -221,6 +221,10 @@ zoneShareModesTest: zoneShareTest.c fuzz.h $(CORE)/dmr/zoneShare.c $(CORE)/dmr/z
 dmrPrivacyTest: dmrPrivacyTest.c $(CORE)/dmr/dmrPrivacy.c $(CORE)/dmr/dmrPrivacy.h $(CORE)/dmr/ambe/ambeFec.c
 	$(CC) $(CFLAGS) -o $@ dmrPrivacyTest.c $(CORE)/dmr/dmrPrivacy.c $(CORE)/dmr/ambe/ambeFec.c
 
+# HK6B: channel-to-Motorola-BP mapping parser/editor and deferred-apply safety guard.
+hk6bPrivacyMapTest: hk6bPrivacyMapTest.c $(CORE)/radio/hk6b_privacy_kv.h $(CORE)/radio/hk6b_privacy_map_edit.h $(CORE)/radio/hk6b_privacy_guard.h
+	$(CC) $(CFLAGS) -Wshadow -o $@ hk6bPrivacyMapTest.c
+
 # The single frequency repeater's generic logic (with BPTC for the idle message)
 SFRSRC  := sfrTest.c $(CORE)/dmr/sfr.c $(DATA) $(FRAME)
 
@@ -247,6 +251,7 @@ run: $(TESTS)
 	./hotspotDataTest
 	./hotspotUplinkTest
 	./dmrPrivacyTest
+	./hk6bPrivacyMapTest
 	./lrrpTest
 	./airQueueTest
 	./fecTest | tail -1
