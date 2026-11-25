@@ -132,3 +132,17 @@ El workflow `.github/workflows/pr-tests.yml` clasifica los cambios de `tests/hos
 El run más reciente observado es `45513688702` y estaba en ejecución al cerrar esta revisión. No se declara aprobado hasta que GitHub publique el resultado final de cada job. Los runs anteriores fueron cancelados al llegar nuevos commits al PR y no se consideran resultados válidos de regresión.
 
 La CI verifica compilación/pruebas host y builds de firmware; no instala ni prueba el binario en el DM-32UV físico.
+
+
+## 9. Hallazgo de integración detectado por CI y corrección
+
+La primera ejecución completa de CI identificó un error real de integración que impedía compilar múltiples objetivos: `core/radio/hk6b_privacy_effective.h` incluía `radio/hk6b_privacy_slots.h`, pero ese encabezado no existía en la rama base P117. El error se reprodujo en los objetivos ARM, C-SKY y pruebas host que compilan el núcleo de radio. Por tanto, no era un fallo causado por la nueva prueba host.
+
+Se añadió `core/radio/hk6b_privacy_slots.h` con el helper de resolución que faltaba, respetando el contrato documentado en `settings.h`:
+- Canales 1..1024; ranura 1..4 selecciona una clave almacenada.
+- Ranura 255 representa privacidad explícitamente desactivada.
+- Sin asociación válida, devuelve 0 y conserva el comportamiento global.
+- VFO, contextos no DMR, canal 0 y puntero nulo no aplican override.
+- El helper es de solo lectura.
+
+La prueba host ahora incluye casos de esta función, además de parser/editor/caché/guardia. Esta corrección sí toca un encabezado de código compartido; no modifica algoritmos criptográficos, NXDN/OAA ni archivos de firmware generado. La validación definitiva queda condicionada a una ejecución CI sobre el último SHA de la rama.
