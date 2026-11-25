@@ -6,6 +6,7 @@
 
 #include "radio/hk6b_privacy_kv.h"
 #include "radio/hk6b_privacy_cache.h"
+#include "radio/hk6b_privacy_slots.h"
 #include "radio/hk6b_privacy_map_edit.h"
 #include "radio/hk6b_privacy_guard.h"
 
@@ -136,6 +137,37 @@ static int fake_reader(uint16_t key, void *buffer, uint16_t capacity)
     return fake_record_len;
 }
 
+
+static void test_settings_slot_resolver(void)
+{
+    static settings_t settings;
+    memset(&settings, 0, sizeof(settings));
+
+    settings.hk6b_privacy_channel[0] = 12;
+    settings.hk6b_privacy_slot[0] = 3;
+    settings.hk6b_privacy_channel[1] = 44;
+    settings.hk6b_privacy_slot[1] = 255;
+    settings.hk6b_privacy_channel[2] = 55;
+    settings.hk6b_privacy_slot[2] = 9;
+
+    CHECK(hk6b_privacy_channel_slot(&settings, 12, true, false) == 3,
+          "settings resolver returns configured key slot");
+    CHECK(hk6b_privacy_channel_slot(&settings, 44, true, false) == 255,
+          "settings resolver returns explicit privacy off");
+    CHECK(hk6b_privacy_channel_slot(&settings, 55, true, false) == 0,
+          "invalid configured slot does not override global");
+    CHECK(hk6b_privacy_channel_slot(&settings, 99, true, false) == 0,
+          "unmapped channel inherits global");
+    CHECK(hk6b_privacy_channel_slot(&settings, 12, false, false) == 0,
+          "non-DMR context ignores channel override");
+    CHECK(hk6b_privacy_channel_slot(&settings, 12, true, true) == 0,
+          "VFO context ignores channel override");
+    CHECK(hk6b_privacy_channel_slot(&settings, 0, true, false) == 0,
+          "channel zero is unused");
+    CHECK(hk6b_privacy_channel_slot(NULL, 12, true, false) == 0,
+          "null settings are safe");
+}
+
 static void test_cache(void)
 {
     hk6b_privacy_cache_t cache = {0};
@@ -226,6 +258,7 @@ int main(void)
     test_parse_valid();
     test_parse_rejects_malformed();
     test_map_edit();
+    test_settings_slot_resolver();
     test_cache();
     test_apply_guard();
 
