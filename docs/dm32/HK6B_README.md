@@ -17,11 +17,11 @@ Personalización acumulativa basada en [RadioFoundry](https://github.com/RadioFo
 ## Guías esenciales
 
 - [Contexto de ingeniería acumulativo](HK6B_AI_CONTEXT.md)
-- [Compilación, instalación y recuperación](docs/dm32/HK6B_INSTALL_WINDOWS.md)
-- [Registro de versiones y evidencia](docs/dm32/HK6B_VERSIONES.md)
-- [Auditoría de diferencias V04→P117](docs/dm32/HK6B_AUDITORIA_V04_P117.md)
-- [Reglas de desarrollo upstream](AGENTS.md)
-- [Licencias y condiciones de bifurcación](FORKING.md)
+- [Compilación, instalación y recuperación](HK6B_INSTALL_WINDOWS.md)
+- [Registro de versiones y evidencia](HK6B_VERSIONES.md)
+- [Auditoría de diferencias V04→P117](HK6B_AUDITORIA_V04_P117.md)
+- [Reglas de desarrollo upstream](../../AGENTS.md)
+- [Licencias y condiciones de bifurcación](../../FORKING.md)
 
 ## Preservación
 

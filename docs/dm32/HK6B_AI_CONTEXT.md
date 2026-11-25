@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # HK6B RadioFoundry DM-32UV — contexto de ingeniería acumulativo
 
-Este handoff debe leerse antes de modificar el proyecto. También revisar `AGENTS.md`, `FORKING.md`, `HK6B_README.md`, `docs/dm32/HK6B_INSTALL_WINDOWS.md` y `docs/dm32/HK6B_VERSIONES.md`. Respetar las reglas y licencias de RadioFoundry upstream.
+Este handoff debe leerse antes de modificar el proyecto. También revisar `AGENTS.md`, `FORKING.md`, `HK6B_README.md`, `HK6B_INSTALL_WINDOWS.md` y `HK6B_VERSIONES.md`. Respetar las reglas y licencias de RadioFoundry upstream.
 
 ## Identidad y estado
 
