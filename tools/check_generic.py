@@ -47,7 +47,10 @@ ALLOW = "tools/generic_allow.txt"
 LIST_PAGES = ("docs/spec/radios.md", "docs/user/23-radios.md", "docs/feature-matrix.md")
 DOC_DIRS = ("docs/spec/", "docs/user/", "docs/dev/", "docs/build-config.md")
 GENERATED = ("tools/rfoundry/rfoundry/registry.json",)
-SKIP_DIRS = ("third_party/", "codecs/", "build/")
+# cps-web/ is the committed *rendered site*; its radio directory pages, generated
+# tables and localized copies intentionally reference radio names. The actual
+# source files in site/, docs/ and core/ remain subject to this check.
+SKIP_DIRS = ("third_party/", "codecs/", "build/", "cps-web/")
 TEXT_EXT = (".c", ".h", ".S", ".ld", ".py", ".js", ".mjs", ".sh", ".mk", ".md", ".toml", ".json", ".yml", ".yaml",
             ".txt", ".html", ".css", ".cfg", ".ini", "")
 # every marker style tools/registry_docs.py writes (MARKERS: html, yaml, bare)
