@@ -1,40 +1,27 @@
 <!-- SPDX-License-Identifier: MIT -->
-# HK6B · RadioFoundry · DM-32UV · V03E
+# HK6B · RadioFoundry · DM-32UV · V06 P120-C
 
-Personalización basada en [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry), sobre el commit de referencia `2093f64e`. Se preservan los avisos de licencia y autoría del proyecto upstream. Revisa `FORKING.md` y `LICENSE`.
+Personalización acumulativa de [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) para Baofeng DM-32UV. Se conservan los créditos y licencias upstream: [FORKING.md](FORKING.md), [LICENSE](LICENSE).
 
-## Qué hace esta variante
+## Estado al 1 de diciembre de 2026
 
-- Interfaz de recepción NXDN adaptada a la pantalla real del Baofeng DM-32UV.
-- Alias NXDN Over-the-Air (OAA): durante una llamada válida muestra inicialmente el ID y después el alias reconstruido, dejando el ID como dato secundario.
-- Incremento de volumen del audio RX respecto de la versión de referencia; caracterizado por el propietario como +6 dB.
-- Conserva la navegación y los modos del firmware, incluido Dual Watch (la visualización del alias en cada panel dual todavía necesita comprobación física específica).
-- No añade descifrado de voz ni nuevas claves; la voz y la lógica de privacidad siguen perteneciendo a RadioFoundry.
+Base funcional: P120-C, commit de firmware `12ed090f0735747fe595fc194e9a864df3ec49ce`, rama `hk6b-v06-p119-a`. Compilado y programado en una unidad física; mejora de continuidad NXDN reportada por el propietario. No equivale a certificación ni a regresión completa.
 
-**Estado de validación**: V03E se compiló y fue flasheado en una unidad DM-32UV; se comprobó en una fotografía que el alias se mostraba después del ID. No hay garantía para otras revisiones o estaciones.
+- Interfaz NXDN, alias OAA y aumento de volumen RX histórico (caracterizado por el propietario como +6 dB).
+- Historial NXDN en pantalla de llamada individual, hasta tres interlocutores (V04).
+- Selección de privacidad DMR por canal y gestión de ranuras (V05).
+- Región APRS UHF 433.775 MHz (P118); AFSK, no modulación LoRa. La recepción por un iGate externo no está demostrada.
+- Filtro NXDN 4800 de cuatro muestras y umbral de ajuste Q112 específico del perfil (P119).
+- Tolerancia LICH consecutiva de ocho tramas (P120-C); CRC, RAN y selección de llamadas no modificados por este ajuste.
 
-## Guías esenciales
+## Documentación
 
-- [Contexto para asistentes y nuevas conversaciones](HK6B_AI_CONTEXT.md)
+- [Historial de versiones](docs/HK6B_VERSIONES.md)
+- [Investigación y validación NXDN](docs/HK6B_NXDN_RX.md)
 - [Compilación, instalación y recuperación](docs/HK6B_INSTALL_WINDOWS.md)
-- [Registro de versiones, límites y evidencia](docs/HK6B_VERSIONES.md)
-- [Reglas de desarrollo upstream](AGENTS.md)
-- [Licencias y condiciones de bifurcación](FORKING.md)
+- [Contexto de desarrollo](HK6B_AI_CONTEXT.md)
+- [Referencia histórica P115](HK6B-V05-P115.md)
 
-## Primer uso en un PC nuevo
+Una única línea acumulativa: completar, probar, respaldar y publicar cada mejora en la rama existente. Los respaldos no son ramas de desarrollo. No publicar códecs propietarios, imágenes de fábrica, codeplugs, claves, capturas privadas ni volcados físicos.
 
-```powershell
-# En el PC nuevo, con acceso al repositorio privado:
-git clone --recurse-submodules <URL-DEL-REPOSITORIO> HK6B-RadioFoundry
-cd HK6B-RadioFoundry
-
-# De forma local, copia el archivo de fábrica lícito a codecs/ (no lo publiques).
-.\scripts\HK6B_VERIFICAR.ps1
-.\scripts\HK6B_COMPILAR.ps1
-```
-
-**Firmware flasheable**: la copia exacta probada se conserva por separado en el ZIP privado `HK6B-V03E-PAQUETE-PORTATIL.zip`. Ni el BIN con códec, ni la imagen original del fabricante, ni los WAV, ni los codeplugs se incluyen en GitHub.
-
-## Línea de evolución
-
-V01 volumen → V02/V03C interfaz → V03D banco OAA → **V03E alias OAA probado físicamente** → V04 historial y caché de alias (no implementados).
+Próximo trabajo: P121 sobre P120-C; quedan pendientes regresión integral, pruebas de falsas aperturas y finalización de llamadas, Dual Watch y medición instrumental de sensibilidad RF.
