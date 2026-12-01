@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
 // HK6B P117 – isolated protocol tests with fake link; no physical radio touched.
 import assert from "node:assert/strict";
 import { readBpKeys, writeBpKey } from "../site/static/js/codeplug/hk6b_bp_link.js";

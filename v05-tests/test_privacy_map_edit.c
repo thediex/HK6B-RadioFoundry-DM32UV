@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
 #include <assert.h>
 #include <stdio.h>
 #include "radio/hk6b_privacy_map_edit.h"

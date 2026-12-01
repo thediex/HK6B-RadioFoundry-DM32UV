@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# HK6B · RadioFoundry · DM-32UV · V06 P120-C
+# HK6B · Firmware derivado de RadioFoundry · DM-32UV
 
 Personalización acumulativa de [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) para Baofeng DM-32UV. Se conservan los créditos y licencias upstream: [FORKING.md](FORKING.md), [LICENSE](LICENSE).
 
@@ -24,4 +24,4 @@ Base funcional: P120-C, commit de firmware `12ed090f0735747fe595fc194e9a864df3ec
 
 Una única línea acumulativa: completar, probar, respaldar y publicar cada mejora en la rama existente. Los respaldos no son ramas de desarrollo. No publicar códecs propietarios, imágenes de fábrica, codeplugs, claves, capturas privadas ni volcados físicos.
 
-Próximo trabajo: P121 sobre P120-C; quedan pendientes regresión integral, pruebas de falsas aperturas y finalización de llamadas, Dual Watch y medición instrumental de sensibilidad RF.
+P121 — identidad y atribución: cambios en código fuente pendientes de compilación y prueba física; el binario instalado continúa siendo P120-C. Consultar [cumplimiento y distribución](docs/HK6B_LICENCIAS.md). Además, quedan pendientes regresión integral, pruebas de falsas aperturas y finalización de llamadas, Dual Watch y medición instrumental de sensibilidad RF.

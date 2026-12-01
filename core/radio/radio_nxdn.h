@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 Steven Moreno (HK6B) - HK6B modifications
 // NXDN conventional on a channel, the radio core's side (docs/spec/nxdn.md 6): the engine (core/nxdn/nxdn_engine.h)
 // on the memory it runs in, its voice frames to and from the vocoder the board hosts for DMR (core/dmr/ambe), the
 // channel's NXDN parameters, and a compact view for the radio view. radio_sm.c decides when NXDN runs and keys the

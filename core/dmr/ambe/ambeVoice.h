@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 Steven Moreno (HK6B) - HK6B modifications
 /*
  * DMR voice between the call stack (core/dmr/call, 72-bit air frames) and the board's PCM audio and vocoder
  * (hal_audio_t, hal_vocoder_t, 49 parameter bits).

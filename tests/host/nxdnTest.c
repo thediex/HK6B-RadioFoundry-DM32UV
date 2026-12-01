@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 Steven Moreno (HK6B) - HK6B modifications
 // NXDN frames and calls (core/nxdn): the scrambler against its register, the sync patterns against the standard's
 // symbol lists, the LICH, SACCH and FACCH1 codecs (round trips, corrected errors, CRC), the VCH's place and the
 // standard's FEC vectors for it, the VCALL and TX_REL messages, and whole calls built by the transmit side through

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 The RadioFoundry Authors
+// Copyright (c) 2026 Steven Moreno (HK6B) - HK6B modifications
 // NXDN conventional on a channel, the radio core's side (radio_nxdn.h)
 #include "config.h"
 #if CONFIG_NXDN	// the whole file

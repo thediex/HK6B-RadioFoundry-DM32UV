@@ -17,6 +17,7 @@ Actualizado: 2026-12-01.
 | P120-A | COAST_FRAMES 2 a 4 | Mejora física considerable reportada |
 | P120-B | COAST_FRAMES 4 a 6 | Mejora adicional reportada |
 | P120-C | COAST_FRAMES 6 a 8 | Funcionamiento confirmado por propietario; regresión completa pendiente |
+| P121 | Identidad HK6B, mantenedor, avisos de autoría y guía de distribución | Código actualizado; compilación y validación física pendientes |
 
 P120-C reúne los cambios P118–P120 en el commit [12ed090f](https://github.com/thediex/HK6B-RadioFoundry-DM32UV/commit/12ed090f0735747fe595fc194e9a864df3ec49ce).
 

@@ -36,3 +36,7 @@ Probar arranque, audio, llamadas propias, fin de llamada, falsas aperturas, FM, 
 ## Git
 
 Usar Git for Windows para publicar si WSL no tiene conectividad HTTPS. Verificar HEAD y ls-remote. No abrir otra rama para cada mejora; mantener checkpoints privados. Las actualizaciones documentales no requieren reprogramar el radio.
+
+## Identidad y distribución P121
+
+El cambio de identidad en About requiere una nueva compilación y prueba en hardware; el BIN P120-C anterior no cambia. Antes de distribuir un paquete, aplicar [la lista de comprobación de licencias](HK6B_LICENCIAS.md). No distribuir un BIN combinado con el códec propietario sin autorización independiente.

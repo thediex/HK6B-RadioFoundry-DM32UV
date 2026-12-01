@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
 // HK6B V05 - DMR Basic Privacy per channel
 // KV record: version, count, then (channel u16 LE, slot u8).
 // No encryption keys are stored in this record.

@@ -3,5 +3,8 @@
 # each release), and the git history records who wrote what. Contributors are not added to this file.
 #
 # Maintainers, shown on every radio's About page (tools/gen_about.py reads the lines below; # lines are comments):
-Spencer Fowler N4NQV <19397858+sfowlr@users.noreply.github.com>
-Alan Barrow KM4BA <68825469+pinztrek@users.noreply.github.com>
+# Upstream maintainer: Spencer Fowler N4NQV <19397858+sfowlr@users.noreply.github.com>
+# Upstream maintainer: Alan Barrow KM4BA <68825469+pinztrek@users.noreply.github.com>
+
+# Maintainer of the HK6B fork (displayed on the radio):
+Steven Moreno HK6B

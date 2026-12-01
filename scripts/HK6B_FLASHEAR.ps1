@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Steven Moreno (HK6B)
 # SPDX-License-Identifier: MIT
 [CmdletBinding()]
 param(

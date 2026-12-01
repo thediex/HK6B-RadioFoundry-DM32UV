@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
+// SPDX-License-Identifier: MIT
 // HK6B P117 - Motorola Basic Privacy slot management over the local serial debug link.
 // Distinct from the channel-to-slot codeplug KV map. Values are read from the live radio.
 import { CMD } from "../flasher/link.js";

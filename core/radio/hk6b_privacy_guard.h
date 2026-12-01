@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
 #ifndef HK6B_PRIVACY_GUARD_H
 #define HK6B_PRIVACY_GUARD_H
 

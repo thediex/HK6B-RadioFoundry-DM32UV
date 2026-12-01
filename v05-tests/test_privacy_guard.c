@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Steven Moreno (HK6B)
 #include <assert.h>
 #include <stdbool.h>
 #include <stdio.h>
