@@ -25,3 +25,5 @@ Base funcional: P120-C, commit de firmware `12ed090f0735747fe595fc194e9a864df3ec
 Una única línea acumulativa: completar, probar, respaldar y publicar cada mejora en la rama existente. Los respaldos no son ramas de desarrollo. No publicar códecs propietarios, imágenes de fábrica, codeplugs, claves, capturas privadas ni volcados físicos.
 
 P121 — identidad y atribución: cambios en código fuente pendientes de compilación y prueba física; el binario instalado continúa siendo P120-C. Consultar [cumplimiento y distribución](docs/HK6B_LICENCIAS.md). Además, quedan pendientes regresión integral, pruebas de falsas aperturas y finalización de llamadas, Dual Watch y medición instrumental de sensibilidad RF.
+
+P121 añade una marca de arranque HK6B con antena y ondas en cian, adaptada al tema y a pantallas monocromas. Conserva el texto de arranque del propietario, modelo y versión; muestra la atribución a RadioFoundry cuando hay espacio. Pendiente de validación física.

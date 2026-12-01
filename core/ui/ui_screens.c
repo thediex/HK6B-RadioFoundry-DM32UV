@@ -823,86 +823,63 @@ void ui_draw_hint(const char *text, bool toast)
 
 // --- boot splash ---
 
-// The mark: a hexagon with a skyline behind a handheld radio, signal arcs either side of its antenna. It is drawn
-// per pixel from shapes laid out on a 1024 grid (hex radius 482, center 512,512), so it scales to every display class
-// with no bitmap. Six flat colors fit the 16-entry palette of a 4 bpp panel. On a 1 bpp panel the hexagon is solid ink
-// with the radio and arcs cut out of it, and a small mark has one arc a side, so the strokes stay a pixel or more
+// HK6B boot mark: an original antenna tower with radiating arcs, drawn on a 1024 grid.
+// No bitmap or additional framebuffer; monochrome panels use the foreground color.
+static const color_t HK6B_CYAN = RGB565(37, 201, 255);
 
-static const color_t ORANGE = RGB565(242, 96, 31), SKY = RGB565(203, 74, 24), CREAM = RGB565(255, 243, 220),
-	BROWN = RGB565(59, 23, 9), AMBER = RGB565(255, 179, 71), PEACH = RGB565(255, 217, 168);
-
-static bool in_rrect(int px, int py, int x, int y, int w, int h, int r)
-{
-	if (px < x || px >= x + w || py < y || py >= y + h)
-		return false;
-	int cx = px < x + r ? x + r : px >= x + w - r ? x + w - r - 1 : px;
-	int cy = py < y + r ? y + r : py >= y + h - r ? y + h - r - 1 : py;
-	return (px - cx) * (px - cx) + (py - cy) * (py - cy) <= r * r;
-}
-
-// The color at one point of the 1024 grid, or -1 outside the hexagon
 static int mark_color(int X, int Y, bool mono, bool small)
 {
-	color_t ink = ui_col.fg, paper = ui_col.bg;
-	int ax = X > 512 ? X - 512 : 512 - X, ay = Y > 512 ? Y - 512 : 512 - Y;
-	if (ay * 1000 + ax * 577 > 482000 || ax > 417)
-		return -1;
-	// Radio: antenna and side knob, body, display, speaker slits and the key
-	color_t body = mono ? paper : CREAM, det = mono ? ink : BROWN, scr = mono ? ink : AMBER;
-	if (in_rrect(X, Y, 434, 193, 37, 311, 18) || in_rrect(X, Y, 553, 441, 46, 74, 14) || in_rrect(X, Y, 397, 482, 230, 370, 46)) {
-		if (in_rrect(X, Y, 448, 532, 129, 63, 7))
-			return scr;
-		if (in_rrect(X, Y, 436, 519, 152, 89, 11))
-			return det;
-		for (int i = 0; i < 3; i++)
-			if (in_rrect(X, Y, 436, 652 + 37 * i, 152, 15, 7))
-				return det;
-		if ((X - 512) * (X - 512) + (Y - 800) * (Y - 800) <= 23 * 23)
-			return det;
-		return body;
-	}
-	// Signal arcs, within 42 degrees of horizontal either side of the antenna, centered 452,286
-	static const short ring[2][3][2] = { { { 76, 22 }, { 122, 20 }, { 168, 18 } }, { { 120, 60 }, { 0, 0 }, { 0, 0 } } };
-	int dx = X - 452, dy = Y - 286, d2 = dx * dx + dy * dy, ady = dy < 0 ? -dy : dy, adx = dx < 0 ? -dx : dx;
-	if (ady * 100 <= adx * 90) {
-		for (int i = 0; i < 3; i++) {
-			int r = ring[small][i][0], hw = ring[small][i][1] / 2;
-			if (r && d2 >= (r - hw) * (r - hw) && d2 <= (r + hw) * (r + hw))
-				return mono ? paper : PEACH;
+	int dx = X - 512, dy = Y - 365;
+	int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+	int d2 = dx * dx + dy * dy;
+	int stroke = small ? 48 : 20;
+	color_t accent = mono ? ui_col.fg : HK6B_CYAN;
+
+	// Radiating arcs on both sides of the antenna, and the central feed point.
+	if (d2 <= 48 * 48)
+		return accent;
+	if (ay * 100 <= ax * 90) {
+		for (int i = small ? 1 : 0; i < 3; i++) {
+			int radius = 145 + i * 108;
+			if (d2 >= (radius - stroke) * (radius - stroke) &&
+			    d2 <= (radius + stroke) * (radius + stroke))
+				return accent;
+			if (small)
+				break;
 		}
 	}
-	if (mono)
-		return ink;
-	// Skyline: a sawtooth roof, two chimneys, in a darker orange than the hexagon
-	if (X >= 30 && X < 994) {
-		int roof = 490 - 120 * ((X - 30) % 241) / 241;
-		if (Y >= roof || (X >= 678 && X < 762 && Y >= 230 && Y < 260) || (X >= 690 && X < 750 && Y >= 250) ||
-		    (X >= 223 && X < 267 && Y >= 270))
-			return SKY;
+	// Two sloping tower legs with horizontal braces.
+	if (Y >= 420 && Y <= 850) {
+		int half = (Y - 420) * 170 / 430;
+		int dist = ax - half;
+		if (dist < 0)
+			dist = -dist;
+		if (dist <= stroke ||
+		    (ax <= half && ((Y >= 650 && Y < 650 + 2 * stroke) ||
+		                   (Y >= 810 && Y < 810 + 2 * stroke))))
+			return accent;
 	}
-	return ORANGE;
+	return -1;
 }
 
-// r = the hexagon's radius in pixels (the mark is 1.73 r wide and 2 r tall), centered on cx, cy
+// Keep the original scalable drawing path and compact-display layout.
 static void draw_mark(int cx, int cy, int r)
 {
-	bool mono = gfx_bpp() == 1, small = mono && r < 26;
+	bool mono = gfx_bpp() == 1, small = r < 26;
 	for (int dy = -r; dy < r; dy++) {
 		for (int dx = -r; dx < r; dx++) {
-			int c = mark_color(512 + (2 * dx + 1) * 241 / r, 512 + (2 * dy + 1) * 241 / r, mono, small);
+			int c = mark_color(512 + (2 * dx + 1) * 241 / r,
+			                   512 + (2 * dy + 1) * 241 / r, mono, small);
 			if (c >= 0)
 				gfx_pixel(cx + dx, cy + dy, (color_t)c);
 		}
 	}
 }
 
-// The wordmark: "Radio" in the accent color, "Foundry" in the text color, centered; returns its height
 static int draw_wordmark(const font_t *f, int y)
 {
-	int w1 = gfx_text_width(f, "Radio") + 1, w = w1 + gfx_text_width(f, "Foundry");
-	int x = (gfx_width() - w) / 2;
-	gfx_text(f, x, y, "Radio", gfx_bpp() == 1 ? ui_col.fg : AMBER);
-	gfx_text(f, x + w1, y, "Foundry", ui_col.fg);
+	const char *word = "HK6B";
+	gfx_text(f, (gfx_width() - gfx_text_width(f, word)) / 2, y, word, ui_col.fg);
 	return f->h;
 }
 
@@ -912,7 +889,7 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 	const ui_layout_t *L = &ui_layout;
 	gfx_clear(ui_col.bg);
 
-	const char *word = "RadioFoundry";
+	const char *word = "HK6B";
 	const font_t *wf = gfx_text_width(L->large, word) <= w - 4 ? L->large :
 		gfx_text_width(L->medium, word) <= w - 4 ? L->medium : L->small;
 	// The owner's lines (the CPS boot text): as large as fits, never dropped
@@ -943,7 +920,10 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 
 	// Stack: mark, wordmark, rule, lines; centered in the space above the footer. The mark takes what is left
 	int gap = h >= 200 ? 8 : h >= 100 ? 4 : 2;
-	int text_h = wf->h + gap + (n_lines > 0 ? gap + n_lines * lf->h : 0);
+	const char *credit = "Based on RadioFoundry";
+	bool show_credit = h >= 200 && gfx_text_width(ff, credit) <= w - 4;
+	int text_h = wf->h + gap + (n_lines > 0 ? gap + n_lines * lf->h : 0) +
+		(show_credit ? ff->h + gap : 0);
 	int avail = foot_y - gap - text_h - gap;
 	int r = avail / 2;				// the mark is 2 r tall
 	if (r > w * 3 / 10)
@@ -982,12 +962,11 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 		int sw = side_w, ww = gfx_text_width(wf, word);
 		int x0 = (w - sw - ww) / 2, row_h = 2 * side_r > wf->h ? 2 * side_r : wf->h;
 		draw_mark(x0 + (sw - 4) / 2, y + row_h / 2, side_r);
-		gfx_text(wf, x0 + sw, y + (row_h - wf->h) / 2, "Radio", gfx_bpp() == 1 ? ui_col.fg : AMBER);
-		gfx_text(wf, x0 + sw + gfx_text_width(wf, "Radio") + 1, y + (row_h - wf->h) / 2, "Foundry", ui_col.fg);
+		gfx_text(wf, x0 + sw, y + (row_h - wf->h) / 2, word, ui_col.fg);
 		y += row_h;
 	} else
 		y += draw_wordmark(wf, y);
-	gfx_hline(w / 2 - w / 6, y + gap / 2, w / 3, gfx_bpp() == 1 ? ui_col.fg : ORANGE);
+	gfx_hline(w / 2 - w / 6, y + gap / 2, w / 3, gfx_bpp() == 1 ? ui_col.fg : HK6B_CYAN);
 	y += gap;
 	if (n_lines > 0) {
 		y += gap;
@@ -998,6 +977,8 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 			y += lf->h;
 		}
 	}
+	if (show_credit && y + gap + ff->h <= foot_y)
+		gfx_text(ff, (w - gfx_text_width(ff, credit)) / 2, y + gap, credit, ui_col.dim);
 	gfx_text(ff, (w - gfx_text_width(ff, foot)) / 2, foot_y, foot, ui_col.dim);
 }
 

@@ -26,3 +26,5 @@ Actualizado: 2026-12-01. Leer también AGENTS.md, FORKING.md, HK6B_README.md y d
 Consultar docs/HK6B_VERSIONES.md y docs/HK6B_NXDN_RX.md. P120-C funciona en una unidad física según el propietario. No afirmar mejora cuantificada de sensibilidad, regresión completa, alias dual ni entrega APRS-IS sin pruebas. RAM enlazada 206960/211456 B; medir de nuevo con cada build. El hash de una recompilación puede variar por metadatos.
 
 No publicar firmware propietario, códecs, claves, codeplugs, audios, calibraciones ni volcados. Usar señales propias/autorizadas de laboratorio. P121 de identidad y atribución parte de esta misma rama y está pendiente de compilación y prueba física; consultar docs/HK6B_LICENCIAS.md. El radio conserva P120-C; conservar checkpoints privados y documentar pruebas positivas, negativas y reversión.
+
+P121 incluye identidad de arranque en core/ui/ui_screens.c (ui_draw_splash): marca vectorial HK6B sin bitmap, crédito upstream cuando cabe, conserva las dos líneas CPS y pie de versión. Validar todas las geometrías y el consumo de RAM antes de flashear.
