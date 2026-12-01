@@ -1,52 +1,38 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Instalación / compilación HK6B-V03E en Windows 10/11
+# Compilación, instalación y recuperación HK6B V06 P120-C
 
 ## Requisitos
 
-- Git for Windows y GitHub CLI autenticada para clonar el repositorio privado.
-- Docker Desktop con motor Linux para compilar.
-- Python 3 y `pyserial` para conectar el programador serial del DM-32UV.
-- El archivo original de fábrica compatible con tu radio `DM32.01.01.049.bin` **solo de uso local**; confirma legitimidad y SHA256 de fuente.
-- Un Baofeng DM-32UV con revisión y cargador compatibles, batería cargada, cable estable, respaldo del codeplug y un método probado de recuperación.
+Git for Windows, Docker Desktop con motor Linux, Python 3 y pyserial, DM-32UV compatible y cable estable, batería suficiente y respaldos propios. El archivo original autorizado DM32.01.01.049.bin se mantiene exclusivamente en codecs/ de forma local. Verificar procedencia y compatibilidad. No publicar el códec ni imágenes de fabricante.
 
-## Clonar y compilar
+## Compilación
+
+Desde la raíz de la copia de trabajo existente, rama hk6b-v06-p119-a:
 
 ```powershell
-git clone --recurse-submodules <URL-DEL-REPO-PRIVADO> HK6B-RadioFoundry
-cd HK6B-RadioFoundry
-
-# Copia legítima de firmware de fábrica, SOLO LOCAL:
-# Copy-Item C:\RUTA-SEGURA\DM32.01.01.049.bin .\codecs\
-
-.\scripts\HK6B_VERIFICAR.ps1
-.\scripts\HK6B_COMPILAR.ps1
+docker run --rm --pull never --network none --mount "type=bind,source=$($PWD.Path),target=/src" -w /src ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b make BOARD=dm32
 ```
 
-La suma SHA256 conocida para `codecs/DM32.01.01.049.bin` es
-`03107B6F600E7FA95105AF8324CFF349C0F17FE30DB249C14D11E79BAA8DA97A`.
+La imagen debe estar disponible localmente. Revisar configuración, dependencias y salida de make; ejecutar make BOARD=dm32 size en el mismo entorno. P120-C registró FLASH 775664 B (86,08%), RAM 206960/211456 B (97,87%) y MODEM_BSS 6144/12128 B (50,66%). Conservar BIN, ELF, MAP y manifiesto SHA256 privados. Una recompilación puede tener hash distinto por metadatos; no es idéntica al BIN probado.
 
-`HK6B_COMPILAR.ps1` requiere que esté presente y comprueba el hash; genera un artefacto bajo `build/dm32/` sin editar la copia V03E probada. En la compilación original se utilizó `ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b`, `BOARD=dm32`, `CONFIG_LANG_DEFAULT_ES=y`, `RFOUNDRY_PRESET=full`.
+## Actualizar una instalación compatible existente
 
-## Flasheo
-
-**Preferencia:** instalar el BIN V03E probado, preservado en tu paquete personal, para reproducir exactamente el resultado en otro radio compatible. Una recompilación es una versión distinta hasta que se pruebe.
-
-Con el radio apagado, mantén **PTT + SK1** y enciende hasta el LED verde. Luego:
+La prueba P120-C utilizó stubtool v7, puerto COM3 y --write-app, que escribe la aplicación y verifica CRC; no es un procedimiento universal de primera instalación. Verificar el puerto y la revisión del radio, cerrar aplicaciones seriales y conservar respaldos de programa y datos del propio equipo. El BIN de aplicación probado tiene SHA256 75ed2a0fd21797df2fd12d27012f69a4ee1f376e6a0e8ddd09553dc9b3c1f8b3.
 
 ```powershell
-py -3 -m pip install pyserial
-.\scripts\HK6B_FLASHEAR.ps1 -Puerto COM7 -Bin "C:\HK6B-V03E\01_FIRMWARE\RadioFoundry-HK6B-V03E.bin"
+$firmware = Join-Path $PWD "RESPALDO-P120-C/HK6B-V06-P120-C.bin"
+if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne "75ED2A0FD21797DF2FD12D27012F69A4EE1F376E6A0E8DDD09553DC9B3C1F8B3") { throw "SHA256 incorrecto" }
+python -u .\stub\stubtool.py COM3 --board dm32 --slow-cable --wait 60 --baud off --write-app "$firmware" --boot reset
 ```
 
-El script primero ejecuta una simulación `--dry-run` y exige escribir una frase de confirmación antes de enviar el BIN. El puerto COM puede cambiar entre PC. Nunca compartas el archivo con códec ni la programación de un equipo concreto en GitHub.
+Radio apagado antes de iniciar; encender cuando la herramienta solicite conexión ROM. Confirmar salida 0, CRC y reinicio. No usar --force. No confundir BIN de aplicación con BIN integrado con códec. Para primera instalación o recuperación consultar documentación upstream de la revisión concreta.
 
-## Recuperación
+## Recuperación y pruebas
 
-1. Comprueba el modelo y la revisión, el estado del cable, Python y COM.
-2. Si el radio aún entra en cargador, usa PTT+SK1 y un BIN original **verificado y autorizado** del modelo. No borres ni restaures calibraciones de otro equipo.
-3. Conserva por separado tu copia del codeplug y del firmware original. El ZIP privado de respaldo no es un respaldo de calibración.
-4. Si no entra en el cargador, consulta el procedimiento oficial específico de tu revisión en lugar de experimentar con imágenes de otros modelos.
+Mantener respaldos privados de programa, datos, codeplug y calibración del mismo equipo. No restaurar calibración de otro radio. Si falla una actualización, conservar logs y usar el último BIN compatible verificado mediante el método probado; si no entra en ROM, consultar procedimiento específico. No interrumpir equipos en servicio.
 
-## Verificación de resultado
+Probar arranque, audio, llamadas propias, fin de llamada, falsas aperturas, FM, DMR, NXDN, GPS, APRS y Dual Watch. No confundir compilación con validación física integral.
 
-Confirma encendido, menú, volumen, recepción/transmisión autorizada, Dual Watch y aparición de alias solo cuando lo transmite una estación de prueba autorizada. No confundir alias aprendidos por DSDPlus con recepción directa OAA del firmware; esta última se confirmó en una unidad V03E.
+## Git
+
+Usar Git for Windows para publicar si WSL no tiene conectividad HTTPS. Verificar HEAD y ls-remote. No abrir otra rama para cada mejora; mantener checkpoints privados. Las actualizaciones documentales no requieren reprogramar el radio.
