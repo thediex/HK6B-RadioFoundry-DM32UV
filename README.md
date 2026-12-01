@@ -1,5 +1,12 @@
 # RadioFoundry
 
+## HK6B fork — DM-32UV
+
+The HK6B cumulative development branch `hk6b-v06-p119-a` includes the V06 P120-C checkpoint: APRS UHF region 433.775 MHz, NXDN 4800 receive tuning and LICH continuity improvements, alongside earlier HK6B UI and per-channel privacy changes. These are fork-specific changes, not claims about upstream RadioFoundry. Physical reception improvement was reported on one DM-32UV; full regression remains pending.
+
+See [HK6B documentation](HK6B_README.md), [version history](docs/HK6B_VERSIONES.md), [NXDN validation](docs/HK6B_NXDN_RX.md) and [Windows build/install guide](docs/HK6B_INSTALL_WINDOWS.md). Upstream attribution and licensing remain intact.
+
+
 **English** · [简体中文](README.zh.md)
 
 **Free, MIT-licensed multi-mode firmware for affordable digital radios: DMR, P25, NXDN and FM.** One shared core runs the digital voice stacks, the UI, the codeplug and
