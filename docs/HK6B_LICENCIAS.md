@@ -22,6 +22,6 @@ HK6B es una variante independiente basada en [RadioFoundry](https://github.com/R
 
 ## Estado
 
-La revisión del árbol de la rama anterior a P121 encontró LICENSE, AUTHORS, CONTRIBUTORS y LICENSES/, exclusión local de codecs/ y ninguna release de GitHub publicada en ese momento. No se auditó exhaustivamente cada dependencia, archivo histórico o material fuera de GitHub. El firmware P120-C sigue instalado; P121 requiere compilación, pruebas y verificación de avisos antes de considerarse terminado. No se publica ningún binario como parte de este cambio.
+La revisión del árbol de la rama anterior a P121 encontró LICENSE, AUTHORS, CONTRIBUTORS y LICENSES/, exclusión local de codecs/ y ninguna release de GitHub publicada en ese momento. No se auditó exhaustivamente cada dependencia, archivo histórico o material fuera de GitHub. P121 fue compilado y programado con CRC correcto; el propietario confirmó funcionamiento. Queda pendiente revisar individualmente los avisos en About, las dependencias y la regresión integral. No se publica ningún binario como parte de este cambio.
 
 La pantalla de arranque P121 utiliza una marca propia HK6B; la atribución explícita permanece en About y documentación y se muestra también en arranque en pantallas altas si cabe. No se presenta como una versión oficial de RadioFoundry.

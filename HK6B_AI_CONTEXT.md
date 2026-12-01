@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Contexto de ingeniería HK6B — V06 P120-C
+# Contexto de ingeniería HK6B — V06 P121
 
 Actualizado: 2026-12-01. Leer también AGENTS.md, FORKING.md, HK6B_README.md y docs/HK6B_INSTALL_WINDOWS.md. Preservar licencias upstream.
 
 ## Línea base y método de trabajo
 
 - Modelo dm32, Baofeng DM-32UV. Rama acumulativa única: hk6b-v06-p119-a.
-- Commit de firmware P120-C: 12ed090f0735747fe595fc194e9a864df3ec49ce.
+- Commit de firmware P121: 904bf095b1330eefce82692b9e08853d7fe29616; P120-C se conserva como recuperación.
 - Compilación local con Docker C-SKY GCC14, imagen ghcr.io/radiofoundry/rfoundry-csky-gcc14:20261011b.
-- BIN de aplicación físicamente probado: 775664 B, SHA256 75ed2a0fd21797df2fd12d27012f69a4ee1f376e6a0e8ddd09553dc9b3c1f8b3.
+- BIN de aplicación físicamente probado: 775156 B, SHA256 67813eca7d7f4caa0b37d2446b86a44ac8d1328f4a83b6a598a3c7de086fc703.
 - No crear ramas o copias de desarrollo paralelas. Mantener el radio operativo mientras se trabaja; programar solo para pruebas autorizadas, sin interrumpir un iGate en servicio.
 - Antes de editar: verificar rama, HEAD, remoto y diferencias reales. CRLF puede producir ruido; no usar git add . ni reset/clean destructivos. Publicar solo archivos revisados. Git de Windows funcionó cuando WSL no pudo conectar por HTTPS.
 
@@ -23,8 +23,8 @@ Actualizado: 2026-12-01. Leer también AGENTS.md, FORKING.md, HK6B_README.md y d
 
 ## Evidencia y límites
 
-Consultar docs/HK6B_VERSIONES.md y docs/HK6B_NXDN_RX.md. P120-C funciona en una unidad física según el propietario. No afirmar mejora cuantificada de sensibilidad, regresión completa, alias dual ni entrega APRS-IS sin pruebas. RAM enlazada 206960/211456 B; medir de nuevo con cada build. El hash de una recompilación puede variar por metadatos.
+Consultar docs/HK6B_VERSIONES.md y docs/HK6B_NXDN_RX.md. P121 funciona en una unidad física según el propietario. No afirmar mejora cuantificada de sensibilidad, regresión completa, alias dual ni entrega APRS-IS sin pruebas. RAM enlazada 207008/211456 B; medir de nuevo con cada build. El hash de una recompilación puede variar por metadatos.
 
-No publicar firmware propietario, códecs, claves, codeplugs, audios, calibraciones ni volcados. Usar señales propias/autorizadas de laboratorio. P121 de identidad y atribución parte de esta misma rama y está pendiente de compilación y prueba física; consultar docs/HK6B_LICENCIAS.md. El radio conserva P120-C; conservar checkpoints privados y documentar pruebas positivas, negativas y reversión.
+No publicar firmware propietario, códecs, claves, codeplugs, audios, calibraciones ni volcados. Usar señales propias/autorizadas de laboratorio. P121 de identidad y atribución parte de esta misma rama y fue compilado y programado con CRC correcto; funcionamiento reportado; consultar docs/HK6B_LICENCIAS.md. El radio ejecuta P121; conservar checkpoints privados y documentar pruebas positivas, negativas y reversión.
 
-P121 incluye identidad de arranque en core/ui/ui_screens.c (ui_draw_splash): marca vectorial HK6B sin bitmap, crédito upstream cuando cabe, conserva las dos líneas CPS y pie de versión. Validar todas las geometrías y el consumo de RAM antes de flashear.
+P121 incluye identidad de arranque en core/ui/ui_screens.c (ui_draw_splash): marca vectorial HK6B sin bitmap, crédito upstream cuando cabe, conserva las dos líneas CPS y pie de versión. Compilación correcta; pendiente validar todas las geometrías y regresión integral. Preferir --rfoundry-enter con el radio operativo; método verificado en P121.

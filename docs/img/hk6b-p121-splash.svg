@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="640" viewBox="0 0 240 320" role="img" aria-labelledby="title desc">
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Steven Moreno (HK6B) -->
+<title id="title">HK6B P121 startup design</title><desc id="desc">Conceptual illustration of HK6B antenna logo, cyan radio waves and RadioFoundry attribution. Not a hardware photograph.</desc>
+<rect width="240" height="320" rx="6" fill="#080e18"/>
+<g fill="none" stroke="#25c9ff" stroke-width="4" stroke-linecap="round">
+<path d="M96 76 A32 32 0 0 0 96 120 M144 76 A32 32 0 0 1 144 120 M80 61 A53 53 0 0 0 80 135 M160 61 A53 53 0 0 1 160 135 M64 46 A75 75 0 0 0 64 150 M176 46 A75 75 0 0 1 176 150 M120 109 L95 174 M120 109 L145 174 M105 149 H135 M95 174 H145"/>
+</g><circle cx="120" cy="98" r="7" fill="#25c9ff"/>
+<g font-family="Arial,sans-serif" text-anchor="middle"><text x="120" y="219" font-size="45" font-weight="bold" letter-spacing="3" fill="#ffffff">HK6B</text><path d="M80 234 H160" stroke="#25c9ff" stroke-width="2"/><text x="120" y="267" font-size="12" fill="#aebccd">Based on RadioFoundry</text><text x="120" y="308" font-size="11" fill="#8191a6">DM-32UV · P121</text></g></svg>

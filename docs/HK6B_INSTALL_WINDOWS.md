@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Compilación, instalación y recuperación HK6B V06 P120-C
+# Compilación, instalación y recuperación HK6B V06 P121
 
 ## Requisitos
 
@@ -39,4 +39,16 @@ Usar Git for Windows para publicar si WSL no tiene conectividad HTTPS. Verificar
 
 ## Identidad y distribución P121
 
-El cambio de identidad en About requiere una nueva compilación y prueba en hardware; el BIN P120-C anterior no cambia. Antes de distribuir un paquete, aplicar [la lista de comprobación de licencias](HK6B_LICENCIAS.md). No distribuir un BIN combinado con el códec propietario sin autorización independiente.
+P121 fue compilado y programado correctamente; el propietario confirmó funcionamiento. El BIN P120-C anterior permanece como recuperación. Antes de distribuir un paquete, aplicar [la lista de comprobación de licencias](HK6B_LICENCIAS.md). No distribuir un BIN combinado con el códec propietario sin autorización independiente.
+
+## Actualización P121 desde firmware operativo
+
+Método probado el 1 de diciembre de 2026, con CONFIG_STUB_ENTRY habilitado. Cerrar aplicaciones seriales y detener servicios del radio antes de actualizar. Mantener el radio encendido y usar el puerto confirmado (COM3 en la prueba).
+
+```powershell
+$firmware = Join-Path $PWD 'RESPALDO-P121/HK6B-V06-P121.bin'
+if ((Get-FileHash $firmware -Algorithm SHA256).Hash -ne '67813ECA7D7F4CAA0B37D2446B86A44AC8D1328F4A83B6A598A3C7DE086FC703') { throw 'SHA256 incorrecto' }
+python -u .\stub\stubtool.py COM3 --board dm32 --rfoundry-enter --baud off --write-app "$firmware" --boot reset
+```
+
+Resultado observado: stub v7, 190 sectores, CRC correcto, 77 s, reset enviado, salida 0. No usar --force; no desconectar durante escritura. P121 consume FLASH 775152 B y RAM 207008 B; la regresión completa queda pendiente.

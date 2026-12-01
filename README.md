@@ -2,6 +2,10 @@
 
 ## HK6B fork — DM-32UV
 
+![HK6B P121 startup design illustration](docs/img/hk6b-p121-splash.svg)
+
+HK6B V06 P121: compiled, flashed with CRC verification, and successful operation reported by the owner on 1 December 2026. The illustration is a design preview, not a hardware photograph. Full regression remains pending.
+
 The HK6B cumulative development branch `hk6b-v06-p119-a` includes the V06 P120-C checkpoint: APRS UHF region 433.775 MHz, NXDN 4800 receive tuning and LICH continuity improvements, alongside earlier HK6B UI and per-channel privacy changes. These are fork-specific changes, not claims about upstream RadioFoundry. Physical reception improvement was reported on one DM-32UV; full regression remains pending.
 
 See [HK6B documentation](HK6B_README.md), [version history](docs/HK6B_VERSIONES.md), [NXDN validation](docs/HK6B_NXDN_RX.md) and [Windows build/install guide](docs/HK6B_INSTALL_WINDOWS.md). Upstream attribution and licensing remain intact.
