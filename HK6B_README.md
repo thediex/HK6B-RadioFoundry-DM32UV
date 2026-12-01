@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: MIT -->
-# HK6B · Firmware derivado de RadioFoundry · DM-32UV
+# HK6B · Documentación técnica · DM-32UV
 
 Personalización acumulativa de [RadioFoundry](https://github.com/RadioFoundry/RadioFoundry) para Baofeng DM-32UV. Se conservan los créditos y licencias upstream: [FORKING.md](FORKING.md), [LICENSE](LICENSE).
+
+[Inicio / English](README.md) · [Portada en español](README.es.md)
 
 ## Estado al 1 de diciembre de 2026
 

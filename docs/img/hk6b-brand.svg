@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 220" width="720" height="220" role="img" aria-label="HK6B Digital Radio Firmware">
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Steven Moreno (HK6B) -->
+<rect width="720" height="220" rx="18" fill="#080e18"/>
+<g transform="translate(24 0) scale(2)" stroke="#25c9ff" fill="none" stroke-width="3.5" stroke-linecap="round"><path d="M57 43 L42 91 M57 43 L72 91 M48 73 H66 M42 91 H72 M44 24 Q28 42 44 60 M70 24 Q86 42 70 60 M31 13 Q6 42 31 71 M83 13 Q108 42 83 71"/><circle cx="57" cy="42" r="5" fill="#25c9ff" stroke="none"/></g>
+<g font-family="Arial,sans-serif"><text x="260" y="130" fill="#fff" font-size="100" font-weight="bold" letter-spacing="7">HK6B</text><text x="268" y="167" fill="#aebccd" font-size="23" letter-spacing="2">DIGITAL RADIO FIRMWARE</text></g></svg>
