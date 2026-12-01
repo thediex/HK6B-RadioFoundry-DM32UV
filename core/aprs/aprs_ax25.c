@@ -36,10 +36,10 @@ static uint8_t rf_block(void);
 // --- Configuration ---
 
 static const uint32_t region_hz[APRS_REGION_COUNT] = {
-	144390000u, 144800000u, 145175000u, 144575000u, 144660000u, 144640000u, 0u,
+	144390000u, 144800000u, 145175000u, 144575000u, 144660000u, 144640000u, 0u, 433775000u,
 };
 static const char *const region_names[APRS_REGION_COUNT] = { "N America", "Europe", "Australia", "New Zealand",
-							      "Japan", "China", "Custom" };
+							      "Japan", "China", "Custom", "UHF 433.775" };
 static const char *const path_texts[APRS_PATH_COUNT] = { "", "WIDE1-1", "WIDE1-1,WIDE2-1", "WIDE2-1", "WIDE2-2" };
 
 uint32_t aprs_region_hz(uint8_t region)

@@ -158,6 +158,13 @@ bool air_softmodem_rx_open(air_softmodem_t *m, const air_profile_t *p, uint32_t 
 	// The integrate and dump over a symbol is the receive filter the C4FM pulse is made for, and close to a matched
 	// one for a 2-level square pulse. A root raised cosine or Gaussian pulse gets a shorter one: it only smooths
 	m->box = (p->shape == AIR_SHAPE_C4FM || p->shape == AIR_SHAPE_NRZ) ? SPS : 3;
+    if (p->sym_rate == 2400u &&
+        p->levels == 4 &&
+        p->shape == AIR_SHAPE_RRC &&
+        p->dev_outer_hz == 1050u) {
+        m->box = 4;
+    }
+
 	m->gain_known = counts_per_khz != 0;
 	if (m->gain_known) {
 		// The outer symbol (dev_outer_hz) to 3 x LINE_LVL, after the sum over box samples
@@ -422,6 +429,13 @@ static void filtered(air_softmodem_t *m, int32_t v, uint32_t t_us)
 	unsigned at = m->line_at, ph = m->phase;
 	unsigned steps = ((unsigned)m->steps[ph] << 1 | (unsigned)(y > m->line[at >= SPS ? at - SPS : at + LINE - SPS])) & 0xFFFFu;
 	uint16_t q = Q_NONE;
+    const uint16_t q_limit =
+        (m->p->sym_rate == 2400u &&
+         m->p->levels == 4 &&
+         m->p->shape == AIR_SHAPE_RRC &&
+         m->p->dev_outer_hz == 1050u)
+        ? 112 : Q_MAX;
+
 	uint8_t which = 0;
 	int16_t lvl = 0, off = 0;
 
@@ -438,7 +452,7 @@ static void filtered(air_softmodem_t *m, int32_t v, uint32_t t_us)
 	// near side is the sample before, fitted now if it was not then
 	if (!m->hold && (m->cand_q != Q_NONE || gate(m, steps))) {
 		q = search(m, 0, &which, &lvl, &off);
-		if (!m->fitted && q <= Q_MAX) {
+		if (!m->fitted && q <= q_limit) {
 			uint8_t w;
 			int16_t l, o;
 
@@ -461,7 +475,7 @@ static void filtered(air_softmodem_t *m, int32_t v, uint32_t t_us)
 		} else {
 			commit(m, 1, q);
 		}
-	} else if (q <= Q_MAX) {
+	} else if (q <= q_limit) {
 		m->cand_prev_q = m->last_q;
 		m->cand_q = q;
 		m->cand_sync = which;

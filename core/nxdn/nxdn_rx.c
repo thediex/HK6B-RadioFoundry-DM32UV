@@ -10,7 +10,7 @@
 #include "../air/air_syms.h"
 #include "../../hal/hal_radio.h"
 
-#define COAST_FRAMES	2	// superframe frames in a row placed by the call's order when their LICH can't be read
+#define COAST_FRAMES	8	// superframe frames in a row placed by the call's order when their LICH can't be read
 #define LICH_INNER_MAX	1	// LICH symbols are all outer (figure 4.5-7): more inner ones than this is not a LICH
 
 static bool superframe(int16_t lich)
