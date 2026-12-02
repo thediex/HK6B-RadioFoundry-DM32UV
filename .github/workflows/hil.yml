@@ -11,35 +11,39 @@
 # RFOUNDRY_BENCH_API, RFOUNDRY_PORT, RFOUNDRY_HIL_AMBE and RFOUNDRY_RADIO_LOCK (docs/dev/ci.md); never put them in this file.
 name: HIL
 
+# HK6B public-preview policy: inherited privileged automation is disabled.
+# Original triggers retained below as reference, with upstream attribution.
+# on:
+#   workflow_dispatch:
+#     inputs:
+#       rf:
+#         description: "Transmit tests: --allow-rf --allow-service-stop (SDR bench TX and the radio's own, lowest power)"
+#         type: boolean
+#         default: false
+#       usb_switch:
+#         description: "--allow-usb-switch (USB network personality; macOS may miss the NCM carrier: power cycle)"
+#         type: boolean
+#         default: false
+#       codeplug_write:
+#         description: "--allow-codeplug-write (backed up and restored)"
+#         type: boolean
+#         default: false
+#       reboot:
+#         description: "--allow-reboot"
+#         type: boolean
+#         default: false
+#       select:
+#         description: "pytest -k expression (empty: every test)"
+#         type: string
+#         default: ""
+#       extra:
+#         description: "More pytest options (e.g. --ambe PATH --max-foff 800)"
+#         type: string
+#         default: ""
+#   schedule:
+#     - cron: "41 8 * * *"
 on:
   workflow_dispatch:
-    inputs:
-      rf:
-        description: "Transmit tests: --allow-rf --allow-service-stop (SDR bench TX and the radio's own, lowest power)"
-        type: boolean
-        default: false
-      usb_switch:
-        description: "--allow-usb-switch (USB network personality; macOS may miss the NCM carrier: power cycle)"
-        type: boolean
-        default: false
-      codeplug_write:
-        description: "--allow-codeplug-write (backed up and restored)"
-        type: boolean
-        default: false
-      reboot:
-        description: "--allow-reboot"
-        type: boolean
-        default: false
-      select:
-        description: "pytest -k expression (empty: every test)"
-        type: string
-        default: ""
-      extra:
-        description: "More pytest options (e.g. --ambe PATH --max-foff 800)"
-        type: string
-        default: ""
-  schedule:
-    - cron: "41 8 * * *"
 
 permissions:
   contents: read
@@ -50,7 +54,8 @@ concurrency:
 
 jobs:
   hil:
-    if: github.event_name == 'workflow_dispatch' || vars.RFOUNDRY_HIL_SCHEDULE == 'true'
+    # if: github.event_name == 'workflow_dispatch' || vars.RFOUNDRY_HIL_SCHEDULE == 'true'
+    if: ${{ false }}
     runs-on: rfoundry-hil
     timeout-minutes: 90
     steps:

@@ -40,3 +40,26 @@ personal_notes.md
 # Local agent notes and settings (machine-specific; may name private hosts)
 *.local.md
 .claude/
+
+# HK6B private laboratory artifacts and credentials
+RESPALDO-*/
+RESPALDO_*/
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.pcap
+*.pcapng
+*.log
+*.zip
+*.7z
+*.rar
+*.rdt
+*.codeplug
+*.dat
+id_rsa
+id_ed25519
+credentials.local.*
+secrets.local.*
+AUDITORIA-PRIVADA*/

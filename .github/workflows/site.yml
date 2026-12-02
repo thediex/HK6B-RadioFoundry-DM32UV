@@ -9,9 +9,13 @@
 # Needs the site environment's CLOUDFLARE_DEPLOY_HOOK secret.
 name: Web site
 
+# HK6B public-preview policy: inherited privileged automation is disabled.
+# Original triggers retained below as reference, with upstream attribution.
+# on:
+#   release:
+#     types: [published]
+#   workflow_dispatch:
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +23,7 @@ permissions:
 
 jobs:
   rebuild:
+    if: ${{ false }}
     # the hook URL is a secret: GitHub's runners only. The site environment hands it only to main and release tags
     runs-on: ubuntu-24.04
     environment: site

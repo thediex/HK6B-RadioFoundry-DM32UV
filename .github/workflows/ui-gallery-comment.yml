@@ -16,10 +16,14 @@
 # body or branch name in a run step.
 name: UI gallery comment
 
+# HK6B public-preview policy: inherited privileged automation is disabled.
+# Original triggers retained below as reference, with upstream attribution.
+# on:
+#   workflow_run:
+#     workflows: ["UI gallery"]
+#     types: [completed]
 on:
-  workflow_run:
-    workflows: ["UI gallery"]
-    types: [completed]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -33,9 +37,10 @@ concurrency:
 
 jobs:
   comment:
-    if: >-
-      (github.server_url != 'https://github.com' || vars.RFOUNDRY_CI_GITHUB == 'true') &&
-      github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    # if: >-
+    # (github.server_url != 'https://github.com' || vars.RFOUNDRY_CI_GITHUB == 'true') &&
+    # github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    if: ${{ false }}
     runs-on: ubuntu-24.04   # a write token: GitHub's runners only (docs/dev/ci-runners.md)
     timeout-minutes: 10
     permissions:

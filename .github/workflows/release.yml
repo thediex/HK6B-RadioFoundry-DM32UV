@@ -15,17 +15,21 @@
 # ran it. Every job runs on GitHub's hosted runners (docs/dev/ci-runners.md).
 name: Release
 
+# HK6B public-preview policy: inherited privileged automation is disabled.
+# Original triggers retained below as reference, with upstream attribution.
+# on:
+#   push:
+#     tags: ["v*"]
+#   pull_request:
+#     paths:
+#       - "tools/rfoundry/**"   # a board.toml change rfoundry sees comes with its registry.json
+#       - "tools/serial_loader.py"
+#       - "tools/hrc7000_codec.py"
+#       - "stub/stubtool.py"
+#       - ".github/actions/**"
+#       - ".github/workflows/release.yml"
+#   workflow_dispatch:
 on:
-  push:
-    tags: ["v*"]
-  pull_request:
-    paths:
-      - "tools/rfoundry/**"   # a board.toml change rfoundry sees comes with its registry.json
-      - "tools/serial_loader.py"
-      - "tools/hrc7000_codec.py"
-      - "stub/stubtool.py"
-      - ".github/actions/**"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
 
 permissions:
@@ -37,6 +41,7 @@ env:
 
 jobs:
   version:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -78,7 +83,8 @@ jobs:
     # with no edit here. One artifact per toolchain
     name: firmware (${{ matrix.name }})
     needs: version
-    if: needs.version.outputs.firmware == 'true'
+    # if: needs.version.outputs.firmware == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -150,6 +156,7 @@ jobs:
           if-no-files-found: error
 
   rfoundry:
+    if: ${{ false }}
     needs: version
     strategy:
       fail-fast: false
@@ -201,7 +208,8 @@ jobs:
 
   publish:
     needs: [version, firmware, rfoundry]
-    if: needs.version.outputs.publish == 'true'   # and every toolchain's firmware and every rfoundry passed
+    # if: needs.version.outputs.publish == 'true'   # and every toolchain's firmware and every rfoundry passed
+    if: ${{ false }}
     runs-on: ubuntu-24.04   # a write token: GitHub's runners only (docs/dev/ci-runners.md)
     permissions:
       contents: write
