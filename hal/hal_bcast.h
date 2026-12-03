@@ -20,6 +20,9 @@ typedef struct {
 	bool seek_failed;	// the last seek went round the band without finding a station
 	bool stereo;		// stereo pilot received
 	bool station;		// the receiver judges this a station (its own threshold)
+	char ps[33];		// RDS PS, empty until decoded
+	char rt[65];
+	uint8_t pty;
 	uint8_t rssi;		// signal strength in the chip's units (RDA5807M: 0..127, about dBuV)
 } bcast_status_t;
 

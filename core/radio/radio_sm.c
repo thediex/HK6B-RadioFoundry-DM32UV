@@ -873,6 +873,10 @@ static uint8_t air_heard(const radio_sm_t *sm);
 // The broadcast receiver on or off. Off mutes it first
 static void bcast_power(radio_sm_t *sm, bool on)
 {
+	if (!on) {
+		sm->view.bcast_seeking = false;
+		sm->view.bcast_stereo = false;
+	}
 	if (on == sm->bcast_on) {
 		return;
 	}
@@ -891,6 +895,13 @@ static void bcast_power(radio_sm_t *sm, bool on)
 // tuned; view.bcast_fault says it didn't answer. Never in hotspot mode, where the host link owns the radio
 static void bcast_tune(radio_sm_t *sm)
 {
+	// Cancel a hardware seek before any manual retune or channel change.
+	if (sm->view.bcast_seeking)
+		bcast_power(sm, false);
+	sm->view.bcast_stereo = false;
+	memset(sm->view.bcast_ps, 0, sizeof sm->view.bcast_ps);
+	memset(sm->view.bcast_rt, 0, sizeof sm->view.bcast_rt);
+	sm->view.bcast_pty = 0;
 	sm->view.bcast = !sm->view.am && !sm->hotspot && radio_bcast_channel(&sm->view.ch);
 	if (!sm->view.bcast) {
 		bcast_power(sm, false);
@@ -902,11 +913,48 @@ static void bcast_tune(radio_sm_t *sm)
 }
 
 // The squelch and the meter on the broadcast receiver's signal strength; its volume follows the radio's
+static void vfo_set_hz(radio_sm_t *sm, uint32_t hz);
+
 static void bcast_status(radio_sm_t *sm, radio_status_t *st)
 {
-	bcast_status_t bs;
+	bcast_status_t bs = {0};
 	bool got = sm->bcast_on && board.bcast->status(&bs);
+	// Only the radio task accesses the tuner. Keep the old VFO frequency until seek completes.
+	if (sm->view.bcast_seeking) {
+		uint32_t elapsed = sm->led_now - sm->hk6b_seek_start;
+		bool done = got && !bs.tuning && elapsed >= 100u;
+		bool valid = done && !bs.seek_failed && bs.station &&
+			bs.khz >= 87500u && bs.khz <= 107900u;
+		if (valid && bs.khz != radio_bcast_khz(sm->view.ch.rx_hz)) {
+			sm->view.bcast_seeking = false;
+			vfo_set_hz(sm, bs.khz * 1000u);
+			changed(sm);
+		} else if (!got || (done && (bs.seek_failed || bs.khz < 87500u || bs.khz > 107900u)) || elapsed >= 15000u) {
+			// Stop any outstanding seek by restarting the tuner at the unchanged VFO frequency.
+			bcast_power(sm, false);
+			bcast_tune(sm);
+			got = false;
+			changed(sm);
+		}
+	}
+	if (got && !sm->view.bcast_seeking && bs.khz == radio_bcast_khz(sm->view.ch.rx_hz)) {
+		if (sm->view.bcast_pty != bs.pty) { sm->view.bcast_pty = bs.pty; changed(sm); }
+		if (memcmp(sm->view.bcast_rt, bs.rt, sizeof bs.rt) != 0) {
+			memcpy(sm->view.bcast_rt, bs.rt, sizeof bs.rt);
+			changed(sm);
+		}
+		if (memcmp(sm->view.bcast_ps, bs.ps, sizeof bs.ps) != 0) {
+			memcpy(sm->view.bcast_ps, bs.ps, sizeof bs.ps);
+			changed(sm);
+		}
+	}
+	bool stereo = got && !sm->view.bcast_seeking && bs.stereo;
+	if (sm->view.bcast_stereo != stereo) {
+		sm->view.bcast_stereo = stereo;
+		changed(sm);
+	}
 	uint8_t rssi = got ? bs.rssi : 0;
+	if (sm->view.bcast_rssi != rssi) { sm->view.bcast_rssi = rssi; changed(sm); }
 	sm->view.bcast_khz = got ? bs.khz : 0;
 	st->rssi_dbm = (int16_t)(rssi + RADIO_BCAST_DBUV_DBM);
 	st->noise = radio_bcast_noise(rssi);
@@ -1442,7 +1490,11 @@ static void vfo_step(radio_sm_t *sm, int dir, uint32_t now_ms)
 #endif
 #if CONFIG_BCAST_FM
 	if (sm->view.bcast) {
-		hz = radio_bcast_step(sm->view.ch.rx_hz, dir, sm->set.bcast_step);	// 200 kHz lands on the odd tenths
+		hz = radio_bcast_step(sm->view.ch.rx_hz, dir, sm->set.bcast_step);
+		if (sm->view.ch.rx_hz >= 87500000u) {
+			if (hz > 107900000) hz = 87500000;
+			else if (hz < 87500000) hz = 107900000;
+		}
 	}
 #endif
 	uint32_t next;
@@ -8642,6 +8694,22 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 			}
 		}
 		break;
+	case RREQ_HK6B_BCAST_SEEK:
+#if CONFIG_BCAST_FM
+		if (!busy && !sm->ptt && sm->view.vfo && sm->view.bcast && !sm->view.bcast_fault &&
+		    sm->bcast_on && !sm->view.bcast_seeking && board.bcast->seek != NULL) {
+			bcast_status_t bs;
+			if (board.bcast->status(&bs) && !bs.tuning && board.bcast->seek(req->arg > 0)) {
+				memset(sm->view.bcast_ps, 0, sizeof sm->view.bcast_ps);
+	memset(sm->view.bcast_rt, 0, sizeof sm->view.bcast_rt);
+	sm->view.bcast_pty = 0;
+				sm->hk6b_seek_start = now_ms;
+				sm->view.bcast_seeking = true;
+				changed(sm);
+			}
+		}
+#endif
+		break;
 	case RREQ_VFO_STEP:
 		if (busy || !sm->view.vfo) {
 			break;
@@ -8697,6 +8765,10 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 		if (busy || !VFO_AVAILABLE || req->arg <= 0 || !board_in_band((uint32_t)req->arg, false)) {
 			break;
 		}
+		#if CONFIG_BCAST_FM
+		if (sm->view.bcast && (uint32_t)req->arg == 108000000u) { vfo_set_hz(sm,107900000u); }
+		else
+#endif
 		vfo_set_hz(sm, (uint32_t)req->arg);
 		if (sm->view.vfo) {
 			tune(sm, now_ms);

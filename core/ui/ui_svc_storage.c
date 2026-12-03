@@ -1751,6 +1751,8 @@ bool ui_svc_key_offered(uint8_t id, int32_t value)
 	if (id < UI_SET_KEY_FIRST || id > UI_SET_KEY_LAST || value < 0 || value >= KEYFN_COUNT) {
 		return false;
 	}
+	if (value == KEYFN_HK6B_FM_RADIO && !(ui_svc_features() & UI_FEAT_BCAST))
+		return false;
 	if (k / 2u < board.side_key_count) {
 		return keyassign_allowed((uint8_t)value, (k & 1u) != 0);
 	}

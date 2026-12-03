@@ -69,7 +69,7 @@
 #define RDA5807M_FM_READY	0x0080u
 
 // Bands the driver uses (BAND field values) and the 50 kHz grid
-enum { RDA5807M_BAND_WORLD = 2, RDA5807M_BAND_EAST = 3 };	// 76-108 MHz, 65-76 MHz (with RDA5807M_65M_MODE)
+enum { RDA5807M_BAND_COMMERCIAL = 0, RDA5807M_BAND_WORLD = 2, RDA5807M_BAND_EAST = 3 };	// 76-108 MHz, 65-76 MHz (with RDA5807M_65M_MODE)
 #define RDA5807M_LO_KHZ		65000u
 #define RDA5807M_SPLIT_KHZ	76000u
 #define RDA5807M_HI_KHZ		108000u
@@ -95,6 +95,16 @@ typedef struct {
 	uint16_t r02, r03, r04, r05, r07;	// shadows (TUNE / SEEK never kept set)
 	uint8_t band;		// band of the last tune
 	bool on;
+	uint8_t ps_seen, ps_confirmed;
+	char ps_candidate[8], ps[33], ps_last[9];
+	uint8_t ps_cycle;
+	char rt_work[65], rt[65];
+	uint16_t rt_seen;
+	uint8_t rt_ab;
+	uint16_t pi, pi_pending, rt_confirmed;
+	uint16_t last_group[4];
+	bool last_valid, seek_up, seek_wrapped, seek_edge;
+	uint8_t pty;
 	uint32_t writes;	// register writes (diagnostics)
 } rda5807m_t;
 
@@ -105,6 +115,9 @@ typedef struct {
 	bool stereo;
 	bool station;		// FM_TRUE
 	uint8_t rssi;		// 0..127
+	char ps[33];		// RDS programme service name
+	char rt[65];	// RDS RadioText
+	uint8_t pty;
 } rda5807m_status_t;
 
 // --- Pure helpers ---

@@ -263,6 +263,10 @@ typedef struct {
     // Sin asociacion = conservar privacidad global.
     uint16_t hk6b_privacy_channel[4];
     uint8_t hk6b_privacy_slot[4];		// 0
+    // HK6B FM: appended, zero means unset; 1..409 encode 87.5..107.9 MHz on a 50 kHz grid.
+    uint16_t hk6b_fm_last;
+    uint16_t hk6b_fm_fav[4];
+    uint16_t hk6b_fm_reserved;
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

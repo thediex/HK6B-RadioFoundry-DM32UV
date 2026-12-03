@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The RadioFoundry Authors
 // The RDA5807M as hal_bcast_t (rda5807m_hal.h)
 #include "rda5807m_hal.h"
+#include <string.h>
 
 #define SETTLE_POLLS		40	// at most 40 x 5 ms for the power-up tune to finish
 #define SETTLE_POLL_MS		5
@@ -118,6 +119,9 @@ static bool hal_status(bcast_status_t *st)
 	st->stereo = s.stereo;
 	st->station = s.station;
 	st->rssi = s.rssi;
+	st->pty = s.pty;
+	memcpy(st->ps, s.ps, sizeof st->ps);
+	memcpy(st->rt, s.rt, sizeof st->rt);
 	if (s.done) {
 		last_khz = s.khz;	// a seek ends on a new frequency; power-up comes back to it
 	}

@@ -19,6 +19,9 @@ static const uint8_t fn_action[KEYFN_COUNT] = {
 	[KEYFN_COPY_VFO] = ACT_COPY_VFO, [KEYFN_DUAL_WATCH] = ACT_DUAL_WATCH, [KEYFN_AB] = ACT_AB,
 	[KEYFN_VFO_TOGGLE] = ACT_VFO_TOGGLE,
 	[KEYFN_TALK_LABEL] = ACT_TALK_LABEL,
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	[KEYFN_HK6B_FM_RADIO] = ACT_HK6B_FM_RADIO,
+#endif
 };
 
 bool keyassign_allowed(uint8_t fn, bool hold)
@@ -26,6 +29,9 @@ bool keyassign_allowed(uint8_t fn, bool hold)
 	if (fn >= KEYFN_COUNT) {
 		return false;
 	}
+	#if !(CONFIG_BCAST_FM && CONFIG_VFO_FM)
+	if (fn == KEYFN_HK6B_FM_RADIO) return false;
+	#endif
 	if (fn == KEYFN_MONITOR_LATCH || fn == KEYFN_HEAR_ALL) {
 		return false;	// retired
 	}

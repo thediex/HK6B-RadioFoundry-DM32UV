@@ -39,6 +39,8 @@ static struct {
 	uint32_t khz, sig_khz;
 	uint8_t rssi, volume;
 	int power_calls, tune_calls;
+	bool seek_ok, seek_fail;
+	int seek_calls;
 } bc;
 
 static bool b_power(bool on)
@@ -59,7 +61,13 @@ static bool b_tune(uint32_t khz)
 	bc.khz = khz;
 	return bc.on;
 }
-static bool b_seek(bool up) { (void)up; return false; }
+static bool b_seek(bool up)
+{
+	bc.seek_calls++;
+	if (!bc.on || !bc.seek_ok) return false;
+	if (!bc.seek_fail) bc.khz = up ? 101100 : 99100;
+	return true;
+}
 static void b_volume(uint8_t level) { bc.volume = level; }
 static bool b_status(bcast_status_t *st)
 {
@@ -68,6 +76,8 @@ static bool b_status(bcast_status_t *st)
 	}
 	memset(st, 0, sizeof(*st));
 	st->khz = bc.khz;
+	st->station = bc.seek_ok && !bc.seek_fail;
+	st->seek_failed = bc.seek_fail;
 	st->rssi = bc.sig_khz != 0 && bc.sig_khz == bc.khz ? bc.rssi : 5;
 	return true;
 }
@@ -667,8 +677,34 @@ static void test_bcast_vfo(void)
 	CHECK(sm.view.am && sm.view.ch.mode == RADIO_MODE_FM);
 }
 
+static void test_hk6b_seek(void)
+{
+	start();
+	req(RREQ_VFO_SET, 99900000);
+	run(50);
+	bc.seek_ok = true;
+	req(RREQ_HK6B_BCAST_SEEK, 1);
+	CHECK(sm.view.bcast_seeking);
+	run(250);
+	CHECK(!sm.view.bcast_seeking && sm.view.ch.rx_hz == 101100000);
+	req(RREQ_HK6B_BCAST_SEEK, -1);
+	run(250);
+	CHECK(!sm.view.bcast_seeking && sm.view.ch.rx_hz == 99100000);
+	bc.seek_fail = true;
+	req(RREQ_HK6B_BCAST_SEEK, 1);
+	run(250);
+	CHECK(!sm.view.bcast_seeking && sm.view.ch.rx_hz == 99100000 && bc.khz == 99100);
+	bc.seek_fail = false;
+	req(RREQ_VFO_SET, 146520000);
+	run(50);
+	int calls = bc.seek_calls;
+	req(RREQ_HK6B_BCAST_SEEK, 1);
+	CHECK(bc.seek_calls == calls);
+}
+
 int main(void)
 {
+	test_hk6b_seek();
 	test_helpers();
 	test_am_channel();
 	test_tone_ignored();

@@ -25,6 +25,7 @@
 #include "input/input.h"
 #include "radio/tones.h"
 #include "config.h"
+#include "settings/settings.h"
 #include "codeplug/codeplug_modes.h"	// CODEPLUG_KIND_NONE
 #if CONFIG_HOTSPOT || (CONFIG_USB_NETWORK && CONFIG_HOSTLINK)
 #include "hostlink/hostlink.h"
@@ -2140,11 +2141,97 @@ static void call_back_key(void)
 	ui_toast(TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"));
 }
 
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+// Zero is unset. Only exact tuner grid frequencies inside commercial FM are stored.
+static uint16_t hk6b_fm_encode(uint32_t hz)
+{
+    if (hz < 87500000u || hz > 107900000u || (hz - 87500000u) % 50000u) return 0;
+    return (uint16_t)(1u + (hz - 87500000u) / 50000u);
+}
+static uint32_t hk6b_fm_decode(uint16_t code)
+{
+    return code >= 1u && code <= 409u ? 87500000u + (uint32_t)(code - 1u) * 50000u : 0u;
+}
+static uint16_t hk6b_fm_next(const uint16_t fav[4], uint16_t current)
+{
+    uint16_t first = 0, next = 0;
+    for (unsigned i = 0; i < 4; ++i) {
+        uint16_t c = fav[i];
+        if (!hk6b_fm_decode(c)) continue;
+        if (!first || c < first) first = c;
+        if (c > current && (!next || c < next)) next = c;
+    }
+    return next ? next : first;
+}
+// 1 added, -1 removed, 0 full/invalid. Never overwrite a favorite silently.
+static int hk6b_fm_toggle(uint16_t fav[4], uint16_t current)
+{
+    if (!hk6b_fm_decode(current)) return 0;
+    int free_slot = -1;
+    for (unsigned i = 0; i < 4; ++i) {
+        if (fav[i] == current) { fav[i] = 0; return -1; }
+        if (!hk6b_fm_decode(fav[i]) && free_slot < 0) free_slot = (int)i;
+    }
+    if (free_slot < 0) return 0;
+    fav[free_slot] = current;
+    return 1;
+}
+#endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+static void hk6b_fm_remember(const radio_view_t *v, uint32_t now_ms)
+{
+    if (!v->vfo || !v->bcast || v->bcast_fault || v->bcast_seeking ||
+        v->bcast_khz != v->ch.rx_hz / 1000u) return;
+    uint16_t code = hk6b_fm_encode(v->ch.rx_hz);
+    if (!code || SETTINGS_FIELD(hk6b_fm_last) == code) return;
+    settings_t *st = settings_begin();
+    st->hk6b_fm_last = code;
+    settings_end(now_ms);
+}
+static void hk6b_fm_favorite(bool hold)
+{
+    uint16_t current = hk6b_fm_encode(view->ch.rx_hz);
+    if (!current || view->bcast_fault || view->bcast_seeking ||
+        view->bcast_khz != view->ch.rx_hz / 1000u) return;
+    settings_t *st = settings_begin();
+    int result = 0;
+    uint16_t next = 0;
+    if (hold) result = hk6b_fm_toggle(st->hk6b_fm_fav, current);
+    else next = hk6b_fm_next(st->hk6b_fm_fav, current);
+    settings_end(now);
+    if (hold) ui_toast(result > 0 ? "Favorito guardado" : result < 0 ? "Favorito eliminado" : "4 favoritos ocupados");
+    else if (next) { radio_req_vfo_set(hk6b_fm_decode(next)); ui_toast("Favorito FM"); }
+    else ui_toast("Mantenga OK: guardar FM");
+}
+#endif
+
 void ui_app_key(const input_event_t *ev)
 {
 	// A programmed home key (P1, P2: board.home_keys): its function on Home, its arrow everywhere else. Home is the
 	// bottom of the stack, not while a frequency is typed there
 	input_event_t home_ev;
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+    if (sp == 0 && view->vfo && view->bcast && !ui_st.entry && !ui_st.locked &&
+        !ptt_held && !view->scan && (view->state == RS_IDLE || view->state == RS_RX) && ev->action == ACT_SELECT) {
+        if (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG) {
+            dirty = true; last_key_ms = last_use_ms = now; off_warned = false;
+            hk6b_fm_favorite(ev->gesture == GESTURE_LONG);
+        }
+        return;
+    }
+	if (sp == 0 && view->vfo && view->bcast && !ui_st.entry && !ui_st.locked &&
+	    !ptt_held && !view->scan && (view->state == RS_IDLE || view->state == RS_RX) &&
+	    (ev->action == ACT_HOME_KEY_1 || ev->action == ACT_HOME_KEY_2 ||
+	     ev->action == ACT_NAV_LEFT || ev->action == ACT_NAV_RIGHT)) {
+		if (ev->gesture == GESTURE_PRESS) {
+			dirty = true;
+			last_key_ms = last_use_ms = now;
+			off_warned = false;
+			radio_req_bcast_seek(ev->action == ACT_HOME_KEY_2 || ev->action == ACT_NAV_RIGHT);
+		}
+		return;
+	}
+#endif
 	if (ev->action >= ACT_HOME_KEY_1 && ev->action <= ACT_HOME_KEY_4) {
 		home_ev = *ev;
 		home_ev.action = ui_svc_home_key(ev->action, ev->gesture, sp == 0 && !ui_st.entry);
@@ -2286,6 +2373,21 @@ void ui_app_key(const input_event_t *ev)
 			else
 				ui_push(SCR_VOLUME, 0);
 			return;
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+		case ACT_HK6B_FM_RADIO:
+			// HK6B F05: use the existing receive-only VFO path. Do not stop scans,
+			// interrupt calls, or change an already active non-broadcast VFO.
+			if (!(ui_svc_features() & UI_FEAT_BCAST) || sp != 0 || ui_st.entry ||
+			    ptt_held || view->scan || view->state == RS_TX || view->state == RS_TX_DENIED)
+				return;
+			if (view->vfo && view->bcast) {
+				radio_req_vfo(false);
+			} else if (!view->vfo && view->state == RS_IDLE) {
+				uint32_t hz = hk6b_fm_decode(SETTINGS_FIELD(hk6b_fm_last));
+                radio_req_vfo_set(hz ? hz : 100100000u);
+			}
+			return;
+#endif
 		case ACT_COPY_VFO:
 			copy_to_vfo();
 			return;
@@ -2492,6 +2594,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 #endif
 	now = now_ms;
 	ui_st.now_ms = now_ms;
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+    hk6b_fm_remember(view, now_ms);
+#endif
 #if CONFIG_NXDN
 	nxdn_history_tick(v);
 #endif
@@ -2755,6 +2860,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 	fast = fast || in_hotspot();
 	if (!in_hotspot())
 		hs_diag = false;
+#endif
+	#if CONFIG_BCAST_FM
+	fast = fast || (stack[sp].scr == SCR_HOME && v->bcast && v->bcast_rt[0]);
 #endif
 	if (now - last_refresh >= (fast ? REFRESH_FAST_MS : REFRESH_MS)) {
 		last_refresh = now;

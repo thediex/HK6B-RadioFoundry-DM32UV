@@ -6709,6 +6709,9 @@ static const int16_t v_keyfn_press[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_MONITO
 #if CONFIG_DUAL_WATCH
 					 KEYFN_AB, KEYFN_DUAL_WATCH,
 #endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	KEYFN_HK6B_FM_RADIO,
+#endif
 };
 static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN_VALUE_NOTHING, "Nothing"),
 	TRN(KEYFN_VALUE_MONITOR, "Monitor"), TRN(KEYFN_VALUE_TALK_TARGET, "Talk target"),
@@ -6730,6 +6733,9 @@ static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYF
 #if CONFIG_DUAL_WATCH
 					     TRX(KEYFN_VALUE_A_B, "A/B"), TRN(WORD_DUAL_WATCH, "Dual watch"),
 #endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	TRN(HOME_CHIP_BROADCAST_FM, "Broadcast FM"),
+#endif
 };
 static const int16_t v_keyfn_hold[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_TALK_TARGET, KEYFN_POWER, KEYFN_ZONE_UP,
 					KEYFN_ZONE_DOWN, KEYFN_SCAN,
@@ -6745,6 +6751,9 @@ static const int16_t v_keyfn_hold[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_TALK_TA
 #endif
 #if CONFIG_DUAL_WATCH
 					KEYFN_AB, KEYFN_DUAL_WATCH,
+#endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	KEYFN_HK6B_FM_RADIO,
 #endif
 };
 static const tr_id_t n_keyfn_hold[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN_VALUE_NOTHING, "Nothing"),
@@ -6765,6 +6774,9 @@ static const tr_id_t n_keyfn_hold[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN
 #endif
 #if CONFIG_DUAL_WATCH
 					    TRX(KEYFN_VALUE_A_B, "A/B"), TRN(WORD_DUAL_WATCH, "Dual watch"),
+#endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	TRN(HOME_CHIP_BROADCAST_FM, "Broadcast FM"),
 #endif
 };
 #endif
@@ -7660,6 +7672,13 @@ static void group_select(uint16_t i, bool hold)
 		ui_toast(why);
 		return;
 	}
+#if CONFIG_BCAST_FM && CONFIG_VFO
+    // FM step is saved on change. A long OK must acknowledge, not advance the list.
+    if (hold && s->id == UI_SET_BCAST_STEP) {
+        ui_toast(TR(SET_TOAST_SAVED_AS_YOU_CHANGE, "Settings are saved as you change them"));
+        return;
+    }
+#endif
 #if CONFIG_REF_TRIM
 	if (s->id == UI_SET_REF_TRIM && s->type == ST_NUMBER) {
 		ui_push(SCR_REF_TRIM, 0);

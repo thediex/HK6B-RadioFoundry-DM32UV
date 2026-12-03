@@ -2580,11 +2580,114 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 	gfx_text(f, 0, y, fit, v->state == RS_TX ? ui_col.tx : v->state == RS_RX ? ui_col.rx : ui_col.fg);
 }
 
+#if CONFIG_BCAST_FM
+// HK6B P126-F03: broadcast-only Home artwork. No tuning, RF or audio state changes.
+// Keep the existing Home during entry, TX denial, scan, banners and accessibility mode.
+static void hk6b_fm_home(const radio_view_t *v, const ui_state_t *s)
+{
+	const ui_layout_t *L = &ui_layout;
+	const int w = gfx_width();
+	const int left = 8, span = w - 16;
+	char buf[32], scroll[40], ps_scroll[33];
+	sbuf_t b;
+	gfx_clear(ui_col.bg);
+	const int top = ui_draw_top(v, s, NULL, "HK6B - Sintonizador FM");
+	const int room = L->hint_y - top;
+	const color_t cyan = ui_theme == UI_THEME_NIGHT ? ui_col.chnum : ui_theme == UI_THEME_LIGHT ? RGB565(0,100,125) : RGB565(65,220,240);
+	const uint32_t khz = v->ch.rx_hz / 1000u;
+	const bool has_ps = v->bcast_ps[0] != 0;
+	const bool has_rt = v->bcast_rt[0] != 0;
+	/* One persistent dial. Moving pulse is activity, not measured seek frequency. */
+	const font_t *df = L->tiny;
+	int dy = top+3, ty = dy+df->h+3, rail = ty+12;
+	gfx_text(df,left,dy,"87.5",ui_col.dim);
+	ui_draw_title(df,left,dy,span,NULL,"97.7",ui_col.dim);
+	gfx_text(df,w-left-gfx_text_width(df,"107.9"),dy,"107.9",ui_col.dim);
+	for(int i=0;i<=20;++i) {
+		int xx=left+i*(span-2)/20;
+		int h=i%5==0?9:5;
+		gfx_fill(xx,ty+9-h,2,h,ui_col.dim);
+	}
+	uint32_t f=khz<87500u?87500u:khz>107900u?107900u:khz;
+	int mx=left+(int)((f-87500u)*(uint32_t)(span-4)/20400u);
+	gfx_fill(left,rail,span,3,ui_col.line);
+	gfx_fill(mx,ty-1,4,16,cyan);
+	if(v->bcast_seeking) {
+		int xx=left+(int)((s->now_ms/90u)%17u)*(span-14)/16;
+		gfx_fill(xx,rail-2,12,7,cyan);
+	}
+	const char *name = v->bcast_fault ? "FM ERROR" : v->bcast_seeking ? "BUSCANDO..." : has_ps ? v->bcast_ps : "FM BROADCAST";
+	const font_t *nf = gfx_text_width(L->large,name)<=span ? L->large : L->medium;
+	if (v->bcast_seeking || !has_ps || room < 245) nf=L->medium;
+	if (gfx_text_width(nf,name)>span) {
+		unsigned n=(unsigned)strlen(name), cap=(unsigned)(span/nf->w);
+		if(cap>32) cap=32;
+		unsigned off=(s->now_ms/300u)%(n+3u);
+		for(unsigned i=0;i<cap;++i) {unsigned k=(off+i)%(n+3u);ps_scroll[i]=k<n?name[k]:' ';}
+		ps_scroll[cap]=0;name=ps_scroll;
+	}
+	sb_init(&b, buf, sizeof buf);
+	sb_u32(&b, khz / 1000u, 1); sb_chr(&b, '.'); sb_u32(&b, (khz % 1000u)/10u, 2);
+	const font_t *ff = room < 245 ? L->medium : L->large;
+	int fw = gfx_text_width(ff, buf), mw = gfx_text_width(L->small, "MHz");
+	if (fw + mw + 6 > span) { ff = L->medium; fw = gfx_text_width(ff, buf); }
+	int x = (w-fw-mw-6)/2, y = rail+9;
+	gfx_text(ff, x, y, buf, cyan);
+	gfx_text(L->small, x+fw+6, y+ff->h-L->small->h, "MHz", ui_col.dim);
+	int slot_h=room < 245 ? L->medium->h : L->large->h;
+	int ny=rail+9+slot_h+5;
+	ui_draw_title(nf,0,ny,w,NULL,name,v->bcast_seeking?cyan:ui_col.fg);
+	y=ny+slot_h+4;
+	/* Keep status and lower rows fixed even when name font changes. */
+	int fixed_status=top+room*58/100;
+	if(y<fixed_status) y=fixed_status;
+	gfx_text(L->small, left, y, (v->bcast_ps[0] || v->bcast_rt[0]) ? "RDS" : "", v->bcast_ps[0] ? ui_col.rx : ui_col.dim);
+	static const char *const pty[32] = {"", "News", "Affairs", "Info", "Sport", "Education", "Drama", "Culture", "Science", "Varied", "Pop", "Rock", "Easy", "Light", "Classical", "Other", "Weather", "Finance", "Children", "Social", "Religion", "Phone-in", "Travel", "Leisure", "Jazz", "Country", "National", "Oldies", "Folk", "Document", "Test", "Alarm"};
+	if (v->bcast_pty && v->bcast_pty < 32) ui_draw_title(L->small, left, y, span, NULL, pty[v->bcast_pty], cyan);
+	const char *mode = v->bcast_stereo ? "STEREO" : "MONO";
+	gfx_text(L->small, w-left-gfx_text_width(L->small,mode), y, mode, ui_col.dim);
+	y += L->small->h+5;
+	if (has_rt && !v->bcast_seeking) gfx_fill(left, y, span, L->small->h+10, ui_col.hint_bg);
+	const char *rt = v->bcast_rt;
+	unsigned n = (unsigned)strlen(rt), cap = (unsigned)((span-8)/L->small->w);
+	if (cap >= sizeof scroll) cap = sizeof scroll-1;
+	if (n > cap) {
+		unsigned off = (s->now_ms/350u) % (n+3u);
+		for (unsigned i=0; i<cap; ++i) { unsigned k=(off+i)%(n+3u); scroll[i]=k<n?rt[k]:' '; }
+		scroll[cap]=0; rt=scroll;
+	}
+	if (has_rt && !v->bcast_seeking) ui_draw_title(L->small, left+4, y+5, span-8, NULL, rt, ui_col.fg);
+	else if(v->bcast_seeking) ui_draw_title(L->small,left,y+5,span,NULL,"Buscando emisora",cyan);
+	else if(!has_ps) ui_draw_title(L->small,left,y+5,span,NULL,"Sin informacion RDS",ui_col.dim);
+	else ui_draw_title(L->small,left,y+5,span,NULL,"FM 87.5 - 107.9",ui_col.dim);
+	y = L->hint_y - L->small->h - 20;
+	sb_init(&b, buf, sizeof buf); sb_str(&b, "RSSI "); sb_u32(&b, v->bcast_rssi, 1); sb_str(&b, " dBuV");
+	gfx_text(L->small, left, y, buf, ui_col.dim);
+	// Scale for broadcast reception (20..75 dBuV), raw measured value remains visible.
+	int r = v->bcast_rssi; int lit = r<=20?0:r>=75?16:((r-20)*16+54)/55;
+	int pitch = span/16;
+	for (int i=0;i<16;++i) {
+		int h=6+i/2;
+		gfx_fill(left+i*pitch,y+L->small->h+16-h,pitch-2,h,i<lit?(i>=12?ui_col.warn:ui_col.rx):(ui_theme==UI_THEME_LIGHT?RGB565(210,220,225):ui_theme==UI_THEME_NIGHT?NIGHT_R1:RGB565(35,48,58)));
+	}
+	ui_draw_bottom(s, v->vfo ? "P1/P2 SEEK  OK FAV" : home_hint(v, s));
+}
+#endif
+
 void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 {
 #if CONFIG_DUAL_WATCH
 	if (s->dual.on) {
 		ui_draw_home_dual(v, s);
+		return;
+	}
+#endif
+#if CONFIG_BCAST_FM
+	if (v->bcast && (v->state == RS_IDLE || v->state == RS_RX) &&
+	    !s->entry && !s->locked && !s->large_text && !s->scanning &&
+	    !v->temporary && !s->toast && s->banner.kind == UI_BANNER_NONE &&
+	    board_hwopt_pending() == NULL && gfx_width() >= 200 && gfx_height() >= 280) {
+		hk6b_fm_home(v, s);
 		return;
 	}
 #endif

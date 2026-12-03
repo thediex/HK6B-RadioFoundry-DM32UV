@@ -41,6 +41,7 @@ typedef enum {
 	KEYFN_VFO_TOGGLE,	// between the channel and the VFO, as a VFO/MR key (CONFIG_VFO)
 	KEYFN_TONE_BURST,	// FM repeater access, raw edges (press only)
 	KEYFN_TALK_LABEL,	// Home's talk line: the talkgroup's name or its number first (CONFIG_DMR)
+	KEYFN_HK6B_FM_RADIO,	// HK6B: broadcast FM shortcut (append only)
 	KEYFN_COUNT
 } keyfn_t;
 
