@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The RadioFoundry Authors
-# Copyright (c) 2026 Steven Moreno (HK6B) — HK6B modifications
 #
 # The radio's strings in Español (es; docs/dev/translating.md). Kept in step with the source by
 # tools/i18n.py --sync: translate the empty msgstr lines; an empty one shows the English.
@@ -3729,6 +3728,11 @@ msgid "TG name / number"
 msgstr "Nombre / número TG"
 
 #: core/ui/ui_menus.c core/ui/ui_screens.c
+msgctxt "HOME_CHIP_BROADCAST_FM"
+msgid "Broadcast FM"
+msgstr "FM comercial"
+
+#: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "TITLE_EMERGENCY"
 msgid "Emergency"
 msgstr "Emergencia"
@@ -4384,6 +4388,11 @@ msgid "DMR position: not in this build"
 msgstr "Posición DMR: no disponible"
 
 #: core/ui/ui_menus.c
+msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
+msgid "Settings are saved as you change them"
+msgstr "Los ajustes se guardan al cambiarlos"
+
+#: core/ui/ui_menus.c
 msgctxt "WHY_DIAGNOSTICS_NOT_IN_BUILD"
 msgid "Diagnostics: not in this build"
 msgstr "Diagnóstico: no disponible"
@@ -4397,11 +4406,6 @@ msgstr "Posición GPS guardada"
 msgctxt "NO_CURRENT_GPS_FIX"
 msgid "No current GPS fix"
 msgstr "Sin posición GPS actual"
-
-#: core/ui/ui_menus.c
-msgctxt "SET_TOAST_SAVED_AS_YOU_CHANGE"
-msgid "Settings are saved as you change them"
-msgstr "Los ajustes se guardan al cambiarlos"
 
 #: core/ui/ui_menus.c core/ui/ui_position.c
 msgctxt "HINT_OK_CHANGE_BACK"
@@ -4782,11 +4786,6 @@ msgstr "Siguiendo"
 msgctxt "HOME_STATE_NO_TX_FREQ"
 msgid "No TX frequency"
 msgstr "Sin frecuencia TX"
-
-#: core/ui/ui_screens.c
-msgctxt "HOME_CHIP_BROADCAST_FM"
-msgid "Broadcast FM"
-msgstr "FM comercial"
 
 #: core/ui/ui_screens.c
 msgctxt "HW_BODY_RESTART_TO_APPLY"
