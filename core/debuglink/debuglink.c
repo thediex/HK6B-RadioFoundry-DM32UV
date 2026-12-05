@@ -849,11 +849,34 @@ static size_t cmd_hk6b_bp(const uint8_t *req, uint16_t len, uint8_t *out, size_t
 #endif
 }
 
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+static size_t cmd_hk6b_fc(const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
+{
+    if (len!=1 || req[0]>2) return status_only(out,DL_ST_BAD_ARG);
+    if (req[0]!=0) return status_only(out,radio_hk6b_fc_request(req[0]==1) ? DL_ST_OK : DL_ST_BUSY);
+    if (cap<20) return status_only(out,DL_ST_BAD_ARG);
+    fc_t f; uint32_t gen; bool locked;
+    radio_hk6b_fc_snapshot(&f,&gen,&locked);
+    out[0]=DL_ST_OK; out[1]=f.state; out[2]=locked;
+    put32(out+3,gen); put32(out+7,f.hz); put32(out+11,f.best_hz);
+    put16(out+15,(uint16_t)f.best_rssi); out[17]=f.best_noise; put16(out+18,f.visited);
+    return 20;
+}
+#endif
+
 // --- dispatch ---
 
 static size_t handle(uint8_t cmd, const uint8_t *req, uint16_t len, uint8_t *out, size_t cap)
 {
+	#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    if (radio_hk6b_fc_locked() && cmd!=DL_CMD_HK6B_FC && cmd!=DL_CMD_PING &&
+        cmd!=DL_CMD_VERSION && cmd!=DL_CMD_GET_DIAG && cmd!=DL_CMD_GET_VIEW)
+        return status_only(out,DL_ST_BUSY);
+#endif
 	switch (cmd) {
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    case DL_CMD_HK6B_FC: return cmd_hk6b_fc(req,len,out,cap);
+#endif
 	case DL_CMD_PING:
 		out[0] = DL_ST_OK;
 		memcpy(out + 1, req, len);

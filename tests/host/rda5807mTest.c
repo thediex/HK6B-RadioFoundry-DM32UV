@@ -35,7 +35,16 @@ static struct {
 } chip;
 
 static uint8_t band_of(void) { return (uint8_t)((chip.reg[3] >> 2) & 3u); }
-static uint32_t khz_of(uint16_t ch) { return rda5807m_khz(band_of(), ch); }
+static uint32_t khz_of(uint16_t ch)
+{
+    uint32_t base;
+    switch (band_of()) {
+    case RDA5807M_BAND_COMMERCIAL: base = 87000u; break;
+    case RDA5807M_BAND_EAST: base = 65000u; break;
+    default: base = 76000u; break;
+    }
+    return base + (uint32_t)(ch & 0x03ffu) * 50u;
+}
 static int station_at(uint32_t khz)
 {
 	for (int i = 0; i < MAX_ST; i++) {
@@ -81,7 +90,8 @@ static void chip_write(uint8_t r, uint16_t v)
 	}
 	if (r == 2 && (v & RDA5807M_SEEK) && !seeking) {
 		bool up = (v & RDA5807M_SEEKUP) != 0;
-		uint16_t n = band_of() == RDA5807M_BAND_EAST ? 220 : 641;	// channels in the band at 50 kHz
+		uint16_t n = band_of() == RDA5807M_BAND_EAST ? 220 :
+                     band_of() == RDA5807M_BAND_COMMERCIAL ? 421 : 641;	// channels in the band at 50 kHz
 		uint16_t ch = chip.readchan;
 		chip.result_sf = true;
 		chip.result_chan = chip.readchan;
@@ -160,14 +170,18 @@ static void test_helpers(void)
 {
 	uint8_t band;
 	uint16_t ch;
-	CHECK(rda5807m_chan(87500, &band, &ch) && band == RDA5807M_BAND_WORLD && ch == 230);
-	CHECK(rda5807m_chan(108000, &band, &ch) && band == RDA5807M_BAND_WORLD && ch == 640);
+	CHECK(rda5807m_chan(87500, &band, &ch) && band == RDA5807M_BAND_COMMERCIAL && ch == 10);
+	CHECK(rda5807m_chan(108000, &band, &ch) && band == RDA5807M_BAND_COMMERCIAL && ch == 420);
 	CHECK(rda5807m_chan(76000, &band, &ch) && band == RDA5807M_BAND_WORLD && ch == 0);
 	CHECK(rda5807m_chan(65000, &band, &ch) && band == RDA5807M_BAND_EAST && ch == 0);
 	CHECK(rda5807m_chan(75950, &band, &ch) && band == RDA5807M_BAND_EAST && ch == 219);
 	CHECK(!rda5807m_chan(64950, &band, &ch) && !rda5807m_chan(108050, &band, &ch));
 	CHECK(!rda5807m_chan(98425, &band, &ch));	// off the 50 kHz grid
-	CHECK(rda5807m_khz(RDA5807M_BAND_WORLD, 230) == 87500 && rda5807m_khz(RDA5807M_BAND_EAST, 219) == 75950);
+	CHECK(rda5807m_khz(RDA5807M_BAND_COMMERCIAL, 10) == 87500);
+    CHECK(rda5807m_khz(RDA5807M_BAND_COMMERCIAL, 420) == 108000);
+    CHECK(rda5807m_chan(86950, &band, &ch) && band == RDA5807M_BAND_WORLD && ch == 219);
+    CHECK(rda5807m_chan(87000, &band, &ch) && band == RDA5807M_BAND_COMMERCIAL && ch == 0);
+    CHECK(rda5807m_khz(RDA5807M_BAND_WORLD, 230) == 87500 && rda5807m_khz(RDA5807M_BAND_EAST, 219) == 75950);
 	for (uint32_t k = 65000; k <= 108000; k += 50) {
 		if (!rda5807m_chan(k, &band, &ch) || rda5807m_khz(band, ch) != k) {
 			CHECK(!"round trip");
@@ -198,8 +212,8 @@ static void test_power_and_tune(void)
 	CHECK((chip.reg[5] & RDA5807M_VOLUME_MASK) == 8 && ((chip.reg[5] >> 8) & 0xF) == 8);
 	CHECK(chip.reg[7] & RDA5807M_65M_MODE);
 	CHECK(!(chip.reg[4] & RDA5807M_DE_50US));
-	// Tuned: channel (98.5 - 76) / 0.05 = 450, world band, 50 kHz spacing, TUNE cleared by the chip
-	CHECK((chip.reg[3] >> 6) == 450 && ((chip.reg[3] >> 2) & 3u) == RDA5807M_BAND_WORLD && (chip.reg[3] & 3u) == 2);
+	// Tuned: channel (98.5 - 87) / 0.05 = 230, commercial band, 50 kHz spacing, TUNE cleared by the chip
+	CHECK((chip.reg[3] >> 6) == 230 && ((chip.reg[3] >> 2) & 3u) == RDA5807M_BAND_COMMERCIAL && (chip.reg[3] & 3u) == 2);
 	CHECK(!(chip.reg[3] & RDA5807M_TUNE));
 	// The channel is written with TUNE low, then again with TUNE: the chip tunes on the rising edge
 	CHECK(chip.nlog >= 2 && chip.log_reg[chip.nlog - 2] == 3 && chip.log_reg[chip.nlog - 1] == 3 &&
@@ -266,7 +280,11 @@ static void test_seek(void)
 	CHECK(rda5807m_mute(&d, false) && (chip.log_val[chip.nlog - 1] & RDA5807M_SEEK));
 	poll_done(&d, &st);
 	CHECK(st.done && !st.seek_failed && st.khz == 89100 && st.station);
-	CHECK(!(d.r02 & RDA5807M_SEEK) && (d.r03 >> 6) == (89100 - 76000) / 50);	// the shadows follow the chip
+	CHECK(!(d.r02 & RDA5807M_SEEK));
+    CHECK(chip.readchan == (89100 - 87000) / 50);
+    CHECK(st.khz == 89100);
+    // r03 retains the last explicit tune; READCHAN tracks seek results.
+    CHECK((d.r03 >> 6) == (87500 - 87000) / 50);	// last explicit tune
 	CHECK(rda5807m_mute(&d, true) && !(chip.log_val[chip.nlog - 1] & RDA5807M_SEEK));	// no new seek
 
 	CHECK(rda5807m_seek(&d, true));
@@ -280,11 +298,18 @@ static void test_seek(void)
 	poll_done(&d, &st);
 	CHECK(st.khz == 101300);
 
-	// Nothing in the band: seek failed, back where it started
+	// Nothing in the band: one commercial wrap, then seek failure
 	chip.st_khz[0] = chip.st_khz[1] = 0;
 	CHECK(rda5807m_seek(&d, true));
 	poll_done(&d, &st);
-	CHECK(st.done && st.seek_failed && st.khz == 101300);
+	CHECK(st.done && st.seek_failed);
+    CHECK(!(d.r02 & RDA5807M_SEEK));
+    CHECK(d.seek_wrapped && !d.seek_edge);
+    CHECK(st.khz == 87500);
+    // Explicit restoration must remain available to the upper layer.
+    CHECK(rda5807m_tune(&d, 101300));
+    poll_done(&d, &st);
+    CHECK(st.done && !st.seek_failed && st.khz == 101300);
 
 	// A tune during a seek stops the seek first
 	chip.st_khz[0] = 95000;
@@ -488,7 +513,7 @@ static void test_i2c_gpio(void)
 	rda5807m_attach(&d, &gpio_bus, &cfg);
 	CHECK(rda5807m_probe(&d));
 	CHECK(rda5807m_power(&d, true, 100000));
-	CHECK((chip.reg[2] & RDA5807M_ENABLE) && (chip.reg[3] >> 6) == 480);
+	CHECK((chip.reg[2] & RDA5807M_ENABLE) && (chip.reg[3] >> 6) == 260);
 	CHECK(rda5807m_seek(&d, true));
 	poll_done(&d, &st);
 	CHECK(st.done && st.khz == 104700 && st.station);
@@ -525,7 +550,7 @@ static void test_hal(void)
 	CHECK(!h->status(&st));		// not powered
 	// The chip is probed after the enable line goes active, then powered up on the first frequency
 	CHECK(h->power(true));
-	CHECK(brd.enabled && (chip.reg[2] & RDA5807M_ENABLE) && (chip.reg[3] >> 6) == 480);
+	CHECK(brd.enabled && (chip.reg[2] & RDA5807M_ENABLE) && (chip.reg[3] >> 6) == 260);
 	CHECK(brd.delays_ms > 0);	// the reset time was waited out through the board's delay
 	h->volume(11);
 	CHECK((chip.reg[5] & RDA5807M_VOLUME_MASK) == 11);
@@ -552,7 +577,7 @@ static void test_hal(void)
 	CHECK(st.khz == 104700 && !st.tuning);
 	CHECK(h->power(false) && !brd.enabled && !brd.path);
 	CHECK(!h->status(&st));
-	CHECK(h->power(true) && (chip.reg[3] >> 6) == (uint16_t)((104700 - 76000) / 50));
+	CHECK(h->power(true) && (chip.reg[3] >> 6) == (uint16_t)((104700 - 87000) / 50));
 
 	// Audio asked for while the chip is off stays off
 	CHECK(h->power(false));
@@ -565,11 +590,41 @@ static void test_hal(void)
 	CHECK(!brd.enabled);
 }
 
+
+static void test_hk6b_commercial_edges(void)
+{
+    rda5807m_t d;
+    rda5807m_status_t st;
+    chip_reset();
+
+    chip.st_khz[0] = 87400;
+    chip.st_khz[1] = 87500;
+    chip.st_khz[2] = 107900;
+    chip.st_khz[3] = 108000;
+
+    rda5807m_attach(&d, &reg_bus, &cfg);
+    CHECK(rda5807m_power(&d, true, 107900));
+    poll_done(&d, &st);
+
+    CHECK(rda5807m_seek(&d, true));
+    poll_done(&d, &st);
+    CHECK(st.done && !st.seek_failed && st.station);
+    CHECK(st.khz == 87500);
+
+    CHECK(rda5807m_seek(&d, false));
+    poll_done(&d, &st);
+    CHECK(st.done && !st.seek_failed && st.station);
+    CHECK(st.khz == 107900);
+
+    CHECK(!(d.r02 & RDA5807M_SEEK));
+}
+
 int main(void)
 {
 	test_helpers();
 	test_power_and_tune();
 	test_seek();
+    test_hk6b_commercial_edges();
 	test_i2c_gpio();
 	test_hal();
 	printf("# rda5807mTest: %d checks, %s\n", checks, failures ? "FAILED" : "PASSED");

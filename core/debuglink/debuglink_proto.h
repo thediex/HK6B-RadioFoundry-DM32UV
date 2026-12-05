@@ -41,6 +41,7 @@ enum {
 	DL_CMD_AIR		= 0x24,	// the air interface on the bench: tap, session, RX, TX (CONFIG_AIR_RAW; debuglink_air.c, 3.28)
 	DL_CMD_SUPPORT		= 0x25,	// the support info: source, hardware, image hash (CONFIG_SUPPORT_INFO; debuglink_support.c, 3.29)
 	DL_CMD_SATELLITE	= 0x26,
+	DL_CMD_HK6B_FC = 0x28, // experimental RX-only sweep
 	DL_CMD_HK6B_BP	= 0x27,	// HK6B V05 P117: four Motorola BP slots over the local debug link	// selected satellite TLE records (debuglink_satellite.c; CONFIG_SATELLITE_TLE, 3.30)
 };
 

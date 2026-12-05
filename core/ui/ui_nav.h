@@ -49,6 +49,9 @@ typedef enum {
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    SCR_HK6B_FC,
+#endif
 	SCR_COUNT
 } ui_scr_t;
 
@@ -141,6 +144,12 @@ void ui_toast(const char *text);
 // Save temporary channel changes and tell the user why a save cannot start
 bool ui_try_save_channel(void);
 void ui_dirty(void);
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+void ui_hk6b_fm_open(void);
+#endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+void ui_hk6b_fc_tick(bool visible);
+#endif
 bool ui_about_busy(void);	// About is still working out the image hash: redraw it at the fast rate (CONFIG_SUPPORT_INFO)
 // The focused row changed: tell the radio what PTT would talk to now
 void ui_focus_changed(void);

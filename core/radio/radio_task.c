@@ -6,6 +6,10 @@
 // so the host link's MMDVM replies stay fast (docs/testing/mmdvm-audit.md A-15).
 #include <string.h>
 #include "radio/radio.h"
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+#include "board.h"
+#include "radio/beep.h"
+#endif
 #include "radio/radio_sm.h"
 #include "radio/radio_trunk.h"
 #include "hal_time.h"
@@ -110,6 +114,303 @@ static bool send(const radio_req_t *req, TickType_t wait)
 	return true;
 }
 
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+/* Experimental bench sweep: no VFO/channel edits. Only the radio task owns RF. */
+static fc_t fc, fc_shared;
+static uint32_t fc_gen, fc_shared_gen, fc_started_ms, fc_timeout_ms, fc_origin_hz;
+static volatile bool fc_rf_lock;
+static radio_fc_origin_t fc_origin;
+static bool fc_session;
+static bool fc_shared_locked, fc_restore_fault, fc_ptt_inhibit, fc_auto_listen;
+
+bool radio_hk6b_fc_locked(void) { return fc_rf_lock; }
+
+bool radio_hk6b_fc_request(bool start)
+{
+    radio_req_t req = { .type = RREQ_HK6B_FC, .arg = start ? 1 : 0 };
+    return requests != NULL && send(&req, 0);
+}
+
+bool radio_hk6b_fc_range(unsigned mode)
+{
+    radio_req_t req = { .type=RREQ_HK6B_FC, .arg=(int32_t)mode };
+    return mode>=2 && mode<=4 && requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_copy(uint32_t generation)
+{
+    radio_req_t req = { .type=RREQ_HK6B_FC, .arg=5, .arg2=generation };
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_next(uint32_t generation)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=6,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_custom(uint32_t lo, uint32_t hi)
+{
+    if (lo<136000000u || lo>480000000u || hi<lo || hi>480000000u || lo%12500u || hi%12500u) return false;
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=-(int32_t)lo,.arg2=hi};
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_dir(uint32_t generation, bool up)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=up?8:7,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_pause(uint32_t generation)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=9,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_exit(uint32_t generation, bool keep)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=keep?11:10,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+void radio_hk6b_fc_snapshot(fc_t *f, uint32_t *gen, bool *locked)
+{
+    if (view_lock == NULL) { memset(f, 0, sizeof *f); *gen=0; *locked=false; return; }
+    xSemaphoreTake(view_lock, portMAX_DELAY);
+    *f=fc_shared; *gen=fc_shared_gen; *locked=fc_shared_locked;
+    xSemaphoreGive(view_lock);
+}
+
+static bool fc_safe(bool listen)
+{
+    if ((sm.view.state != RS_IDLE && !(sm.view.state == RS_RX && (sm.view.bcast || listen))) || sm.view.monitor ||
+        sm.ptt || sm.hotspot || sm.host_audio || sm.view.scan || sm.view.vox_on ||
+        sm.view.tx_auto || sm.view.aprs_tx || sm.view.power_off || sm.power_off_req ||
+        sm.view.battery == RADIO_BATT_CRITICAL || sm.retune_due || sm.retune_pending ||
+        sm.reload_pending)
+        return false;
+#if CONFIG_DMR
+    if (sm.dmr_keyed) return false;
+#endif
+#if CONFIG_AIR
+    if (sm.air_tx || sm.air_keyed) return false;
+#endif
+#if CONFIG_AIR_RAW
+    if (sm.air_bench || sm.bench_keyed) return false;
+#endif
+#if CONFIG_APRS_AFSK
+    if (sm.aprs_phase != 0 || aprs_rf_pending() || aprs_rx_listening()) return false;
+#endif
+#if CONFIG_SATELLITE_TLE
+    if (sm.satellite_session || sm.satellite_pending || sm.satellite_view.tracking) return false;
+#endif
+#if RADIO_SM_CW
+    if (sm.cw_phase) return false;
+#endif
+    return true;
+}
+
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+/* Independent origin: Frequency Copy may be entered from broadcast FM. */
+static radio_fc_origin_t fm_origin;
+static bool fm_session;
+static uint8_t fm_vfo_index;
+_Static_assert(sizeof(radio_fc_origin_t) + 2u <= 32u, "FM origin RAM budget");
+
+bool radio_hk6b_fm_session(uint32_t hz)
+{
+    radio_req_t req={.type=RREQ_HK6B_FM_SESSION,.arg=(int32_t)hz};
+    return requests != NULL && send(&req,0);
+}
+
+static void fm_session_request(uint32_t hz)
+{
+    if (fc_rf_lock || fc_session || fc_ptt_inhibit || !fc_safe(true)) return;
+    if (!hz) {
+        if (!sm.view.vfo || !sm.view.bcast) return;
+        if (fm_session) {
+            if (sm.view.vfo_index==fm_vfo_index &&
+                radio_sm_fc_return(&sm,&fm_origin,hal_millis())) fm_session=false;
+        } else {
+            /* A broadcast frequency entered manually has no captured origin. */
+            radio_req_t leave={.type=RREQ_VFO,.arg=0};
+            radio_sm_request(&sm,&leave,hal_millis());
+        }
+        return;
+    }
+    if (hz<87500000u || hz>107900000u || (hz-87500000u)%50000u ||
+        sm.view.bcast || sm.view.state!=RS_IDLE ||
+        (!sm.view.vfo && sm.view.temporary)) return;
+    radio_sm_fc_capture(&sm,&fm_origin);
+    fm_vfo_index=sm.view.vfo_index;
+    fm_session=true;
+    radio_req_t enter={.type=RREQ_VFO_SET,.arg=(int32_t)hz};
+    radio_sm_request(&sm,&enter,hal_millis());
+    if (!sm.view.vfo || !sm.view.bcast || sm.view.ch.rx_hz!=hz || sm.view.bcast_fault) {
+        if (radio_sm_fc_return(&sm,&fm_origin,hal_millis())) fm_session=false;
+    }
+}
+
+static void fm_session_check(void)
+{
+    /* FC has its own origin and temporarily leaves broadcast. */
+    if (fm_session && !fc_session && (!sm.view.bcast || !sm.view.vfo ||
+        sm.view.vfo_index!=fm_vfo_index || sm.view.zone_index!=fm_origin.zone ||
+        sm.view.zone_pos!=fm_origin.pos)) fm_session=false;
+}
+#endif
+
+static bool fc_comm_hz(uint32_t hz)
+{
+    return (hz>=136000000u && hz<=174000000u) || (hz>=400000000u && hz<=480000000u);
+}
+static bool fc_allowed(bool listen)
+{
+    if (!fc_safe(listen) || !sm.view.vfo || sm.view.ch.mode!=RADIO_MODE_FM ||
+        sm.board_mode!=RADIO_MODE_FM || sm.view.am || sm.view.bcast || !fc_comm_hz(sm.view.ch.rx_hz)) return false;
+#if CONFIG_DMR
+    if (sm.dmr_running) return false;
+#endif
+    return true;
+}
+static bool fc_prepare(unsigned mode)
+{
+    if (!fc_safe(true) || fc_ptt_inhibit) return false;
+    if (fc_allowed(true)) return true;
+    uint32_t hz=sm.view.ch.rx_hz;
+    if (!fc_comm_hz(hz) || mode==3 || mode==4)
+        hz=mode==3?136000000u:430000000u;
+    radio_req_t set={.type=RREQ_VFO_SET,.arg=(int32_t)hz};
+    radio_sm_request(&sm,&set,hal_millis());
+    if (!sm.view.vfo || sm.view.ch.rx_hz!=hz || sm.view.bcast || sm.view.am) return false;
+    if (sm.view.ch.mode!=RADIO_MODE_FM) {
+        radio_req_t fm={.type=RREQ_MODE,.arg=RADIO_MODE_FM};
+        radio_sm_request(&sm,&fm,hal_millis());
+    }
+    return fc_allowed(true);
+}
+
+static void fc_restore(void)
+{
+    if (!fc_rf_lock || fc_restore_fault) return;
+    if (!board.radio->rx(sm.view.ch.rx_hz, (radio_bw_t)sm.view.ch.bw, &sm.view.ch.rx_tone)) {
+        fc.state=FC_ERROR; fc.best_hz=0; fc_restore_fault=true; return;
+    }
+    board.radio->audio(sm.audio_out > 0);
+#if CONFIG_BATTERY_SAVE
+    sm.save_on=sm.save_asleep=false;
+    sm.view.rx_sleeping=false;
+#endif
+    sm.activity_ms=hal_millis();
+    fc_rf_lock=false;
+}
+
+static void fc_begin(unsigned mode, uint32_t custom_lo, uint32_t custom_hi)
+{
+    if (fc_rf_lock || (mode==1 && fc_session)) return;
+    ++fc_gen;
+    if (mode==5 && (!fc_comm_hz(custom_lo) || !fc_comm_hz(custom_hi) || custom_hi<custom_lo ||
+        (custom_lo<200000000u)!=(custom_hi<200000000u) || custom_lo%12500u || custom_hi%12500u)) {
+        memset(&fc,0,sizeof fc); fc.state=7; return;
+    }
+    if (mode!=1 && !fc_session && fc_safe(true) && !fc_ptt_inhibit) {
+        radio_sm_fc_capture(&sm,&fc_origin); fc_session=true;
+    }
+    if (!(mode==1 ? fc_allowed(false) : fc_prepare(mode)) || fc_ptt_inhibit) {
+        memset(&fc,0,sizeof fc); fc.state=7; /* rejected */
+        return;
+    }
+    uint32_t lo=430000000u, hi=431000000u;
+    fc_auto_listen=mode!=1;
+    fc_origin_hz=sm.view.ch.rx_hz;
+    if (mode==2) {
+        uint32_t min=fc_origin_hz<200000000u?136000000u:400000000u;
+        uint32_t max=fc_origin_hz<200000000u?174000000u:480000000u;
+        uint32_t center=(fc_origin_hz/12500u)*12500u;
+        lo=center-500000u < min ? min : center-500000u;
+        hi=center+500000u > max ? max : center+500000u;
+    } else if (mode==3) { lo=136000000u; hi=174000000u; }
+    else if (mode==4) { lo=400000000u; hi=480000000u; }
+    else if (mode==5) { lo=custom_lo; hi=custom_hi; }
+    if (!fc_start(&fc,lo,hi,12500u)) { fc.state=FC_ERROR; return; }
+    fc.loop=mode!=1;
+    if (mode==1) fc.phase=2; /* preserve verified DebugLink bench sweep */
+    if (mode==4) fc_priority_uhf(&fc);
+    if (mode==5) fc.priority=2;
+    fc_timeout_ms=8000u; /* UI sweep: inactivity watchdog, refreshed per sample */
+    fc_restore_fault=false;
+    fc_started_ms=hal_millis();
+    fc_rf_lock=true;
+    board.radio->audio(false);
+}
+
+static void fc_next(uint32_t generation)
+{
+    if (fc_rf_lock || generation!=fc_gen || fc.state!=FC_FOUND) return;
+    ++fc_gen;
+    if (!fc_allowed(fc_auto_listen) || fc_ptt_inhibit || sm.view.ch.rx_hz!=fc_origin_hz || !fc_continue(&fc)) {
+        fc.state=7; fc.best_hz=0; return;
+    }
+    if (!fc_active(&fc)) return;
+    fc_started_ms=hal_millis();
+    fc_restore_fault=false;
+    fc_rf_lock=true;
+    board.radio->audio(false);
+}
+
+static void fc_dir(uint32_t generation, bool up)
+{
+    if (generation!=fc_gen || !fc_auto_listen || fc_restore_fault) return;
+    if (fc_rf_lock) {
+        if (fc_direction(&fc,up?1:-1)) {
+            fc_started_ms=hal_millis();
+            if (!fc_active(&fc)) fc_restore();
+        }
+    } else if (fc.state==FC_FOUND && fc_allowed(true) && !fc_ptt_inhibit && sm.view.ch.rx_hz==fc_origin_hz) {
+        if (fc_direction(&fc,up?1:-1) && fc_active(&fc)) {
+            fc_started_ms=hal_millis(); fc_rf_lock=true; board.radio->audio(false);
+        }
+    }
+}
+static void fc_service(void)
+{
+    if (!fc_rf_lock || fc_restore_fault) return;
+    radio_sm_fc_battery(&sm,hal_millis());
+    if (sm.view.battery == RADIO_BATT_CRITICAL || sm.view.power_off
+#if CONFIG_APRS_AFSK
+        || aprs_rf_pending()
+#endif
+       ) { fc_cancel(&fc); fc_restore(); return; }
+    if (fc.state==FC_PAUSED) {
+        if (hal_millis()-fc_started_ms >= 300000u) { fc_cancel(&fc); fc_restore(); }
+        return;
+    }
+    if (hal_millis()-fc_started_ms >= fc_timeout_ms) {
+        fc.state=FC_ERROR; fc.best_hz=0;
+    }
+    if (fc_ready(&fc,hal_micros())) {
+        radio_status_t st;
+        board.radio->status(&st);
+        if (fc_sample(&fc,hal_micros(),st.rssi_dbm,st.noise) && fc.loop) fc_started_ms=hal_millis();
+    }
+    if (fc.state==FC_TUNE) {
+        static const subtone_t none={TONE_NONE,0};
+        bool ok=board.radio->rx(fc.hz,RADIO_BW_12K5,&none);
+        fc_tuned(&fc,hal_micros(),ok);
+    }
+    if (!fc_active(&fc)) {
+        fc_restore();
+        if (!fc_rf_lock && fc_auto_listen && fc.state==FC_FOUND && fc.best_hz) {
+            /* Same VFO request path as explicit copy; no automatic PTT. */
+            radio_req_t copy={.type=RREQ_VFO_SET,.arg=(int32_t)fc.best_hz};
+            radio_sm_request(&sm,&copy,hal_millis());
+            radio_req_t tone={.type=RREQ_TONE,.arg=(int32_t)((uint32_t)RADIO_TONE_BOTH<<24)};
+            radio_sm_request(&sm,&tone,hal_millis());
+            radio_req_t simplex={.type=RREQ_VFO_TX,.arg=0};
+            radio_sm_request(&sm,&simplex,hal_millis());
+            if (sm.view.vfo && sm.view.ch.rx_hz==fc.best_hz && sm.view.ch.tx_hz==fc.best_hz &&
+                sm.view.ch.rx_tone.type==TONE_NONE && sm.view.ch.tx_tone.type==TONE_NONE) {
+                fc_origin_hz=fc.best_hz;
+            } else { fc.state=FC_ERROR; fc.best_hz=0; }
+        }
+    }
+}
+#endif
+
 #if CONFIG_DMR
 // The DMR stack's wake (dmr_call_set_wake): the end of a transmission is acted on at once, not at the next tick up to
 // RADIO_TICK_MS later, so the receiver is back for a reply 30 ms after the last burst. One in the queue at a time.
@@ -151,6 +452,9 @@ static void publish(void)
 	shared_t3 = radio_t3v;
 #endif
 	shared_view = sm.view;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+	fc_shared=fc; fc_shared_gen=fc_gen; fc_shared_locked=fc_rf_lock;
+#endif
 #if CONFIG_SATELLITE_TLE
 	shared_satellite_view.tracking = sm.satellite_view;
 	shared_satellite_view.valid = sm.satellite_view.tracking && satellite_live.pass_valid;
@@ -272,9 +576,66 @@ static void radio_task(void *arg)
 		int32_t left = (int32_t)(due - xTaskGetTickCount());
 		radio_req_t req;
 		bool woken = false;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+		if (fc_rf_lock) { TickType_t w=pdMS_TO_TICKS(5); left=w ? (int32_t)w : 1; }
+#endif
 		if (xQueueReceive(requests, &req, left > 0 ? (TickType_t)left : 0) == pdTRUE) {
 			do {
 				req_handled++;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+                fm_session_check();
+                if (req.type == RREQ_HK6B_FM_SESSION) {
+                    fm_session_request((uint32_t)req.arg);
+                    continue;
+                }
+#endif
+                if (req.type == RREQ_HK6B_FC) {
+                    if (req.arg==5) {
+                        if (!fc_rf_lock && fc.state==FC_FOUND && req.arg2==fc_gen &&
+                            fc.best_hz && fc_allowed(false) && !fc_ptt_inhibit && sm.view.ch.rx_hz==fc_origin_hz) {
+                            radio_req_t copy={.type=RREQ_VFO_SET,.arg=(int32_t)fc.best_hz};
+                            radio_sm_request(&sm,&copy,hal_millis());
+                            if (sm.view.ch.rx_hz==fc.best_hz) {
+                                radio_req_t simplex={.type=RREQ_VFO_TX,.arg=0};
+                                radio_sm_request(&sm,&simplex,hal_millis());
+                                if (sm.view.ch.tx_hz==fc.best_hz) fc.state=FC_IDLE;
+                            }
+                            if (fc.state!=FC_IDLE) { fc.state=7; fc.best_hz=0; }
+                        } else if (!fc_rf_lock && req.arg2==fc_gen) { fc.state=7; fc.best_hz=0; }
+                    } else if (req.arg==6) fc_next(req.arg2);
+                    else if (req.arg==7 || req.arg==8) fc_dir(req.arg2,req.arg==8);
+                    else if (req.arg==9 && fc_rf_lock && !fc_restore_fault && fc_auto_listen && req.arg2==fc_gen) {
+                        if (fc_pause_toggle(&fc)) fc_started_ms=hal_millis();
+                    }
+                    else if ((req.arg==10 || req.arg==11) && req.arg2==fc_gen) {
+                        if (fc_rf_lock) { fc_cancel(&fc); fc_restore(); }
+                        if (!fc_rf_lock && !fc_restore_fault) {
+                            bool ok=true;
+                            if (fc_session && req.arg==10) ok=!fc_ptt_inhibit && radio_sm_fc_return(&sm,&fc_origin,hal_millis());
+                            fc_session=false; fc.state=ok?FC_IDLE:FC_ERROR; fc.best_hz=0; ++fc_gen;
+                        }
+                    }
+                    else if (req.arg<0) fc_begin(5,(uint32_t)(-(int64_t)req.arg),req.arg2);
+                    else if (req.arg>=1 && req.arg<=4) fc_begin((unsigned)req.arg,0,0);
+                    else if (req.arg==0 && fc_rf_lock) { fc_cancel(&fc); fc_restore(); }
+                    continue;
+                }
+                if (req.type == RREQ_PTT && fc_ptt_inhibit) {
+                    if (!req.arg) fc_ptt_inhibit=false;
+                    continue;
+                }
+                /* UI posts a key beep BEFORE the actual direction/pause request.
+                 * Do not let that non-RF notification cancel the sweep. */
+#if CONFIG_BEEP
+                if (fc_rf_lock && req.type==RREQ_BEEP && req.arg==BEEP_KEY) continue;
+#endif
+                if (fc_rf_lock && req.type != RREQ_WAKE) {
+                    fc_cancel(&fc); fc_restore();
+                    if (req.type == RREQ_PTT) { fc_ptt_inhibit=req.arg != 0; continue; }
+                    if (fc_rf_lock) { req_dropped++; continue; }
+                }
+#endif
 				if (req.type == RREQ_WAKE) {
 #if CONFIG_DMR
 					wake_posted = false;
@@ -314,6 +675,15 @@ static void radio_task(void *arg)
 				}
 			} while (xQueueReceive(requests, &req, 0) == pdTRUE);
 		}
+		#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+        if (fc_rf_lock) {
+            fc_service();
+            publish();
+            next_tick=xTaskGetTickCount()+tick_period;
+            next_poll=xTaskGetTickCount()+period;
+            continue;
+        }
+#endif
 		TickType_t now = xTaskGetTickCount();
 		if (woken || (int32_t)(now - next_tick) >= 0) {
 			radio_sm_tick(&sm, hal_millis());
@@ -335,6 +705,9 @@ static void radio_task(void *arg)
 				next_poll = now + period;
 			}
 		}
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_BCAST_FM && CONFIG_VFO_FM
+        fm_session_check();
+#endif
 		publish();
 	}
 }

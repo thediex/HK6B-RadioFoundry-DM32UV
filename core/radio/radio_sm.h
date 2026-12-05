@@ -200,6 +200,12 @@ typedef enum {
 	RREQ_AIR_TX,		// ... arg 1 key (arg2: the longest time in ms), 0 unkey
 	RREQ_NXDN_SET,		// radio_task.c: the pending NXDN settings were copied (radio_nxdn_set_settings); applied here
 	RREQ_HK6B_BCAST_SEEK, // arg: positive up, negative down
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+	RREQ_HK6B_FC, // arg: 1 start, 0 cancel
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+	RREQ_HK6B_FM_SESSION, // arg: station Hz to enter, 0 to return
+#endif
+#endif
 } radio_req_type_t;
 
 // RREQ_TONE's argument: which (RADIO_TONE_*) in bits 25:24, the tone type in 23:16, the value in 15:0
@@ -607,6 +613,18 @@ void radio_sm_init(radio_sm_t *sm, uint32_t now_ms);
 void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms);
 // Every RADIO_POLL_MS: status, squelch, audio, LEDs, TX time-out
 void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms);
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+void radio_sm_fc_battery(radio_sm_t *sm, uint32_t now_ms);
+typedef struct {
+    uint32_t rx, tx;
+    subtone_t rx_tone, tx_tone;
+    uint16_t zone, pos;
+    uint8_t mode, slot;
+    bool vfo, seeded;
+} radio_fc_origin_t;
+void radio_sm_fc_capture(const radio_sm_t *sm, radio_fc_origin_t *o);
+bool radio_sm_fc_return(radio_sm_t *sm, const radio_fc_origin_t *o, uint32_t now_ms);
+#endif
 
 // Every RADIO_TICK_MS: the DMR call stack (poll, PTT keying, TX done, the DMR view). Nothing without CONFIG_DMR
 void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms);

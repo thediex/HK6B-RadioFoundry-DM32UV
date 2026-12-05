@@ -9468,6 +9468,29 @@ static void battery_poll(radio_sm_t *sm, uint32_t now_ms)
 	}
 }
 
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+void radio_sm_fc_battery(radio_sm_t *sm, uint32_t now_ms) { battery_poll(sm, now_ms); }
+void radio_sm_fc_capture(const radio_sm_t *sm, radio_fc_origin_t *o)
+{
+    *o=(radio_fc_origin_t){.rx=sm->vfo_ch.rx_hz,.tx=sm->vfo_ch.tx_hz,
+        .rx_tone=sm->vfo_ch.rx_tone,.tx_tone=sm->vfo_ch.tx_tone,
+        .zone=sm->view.zone_index,.pos=sm->view.zone_pos,.mode=sm->vfo_ch.mode,
+        .slot=sm->vfo_ch.timeslot,.vfo=sm->view.vfo,.seeded=sm->vfo_seeded};
+}
+bool radio_sm_fc_return(radio_sm_t *sm, const radio_fc_origin_t *o, uint32_t now_ms)
+{
+    if (sm->ptt || sm->view.state==RS_TX || sm->hotspot || sm->view.power_off ||
+        sm->power_off_req || sm->view.battery==RADIO_BATT_CRITICAL ||
+        sm->view.zone_index!=o->zone || sm->view.zone_pos!=o->pos) return false;
+    sm->vfo_ch.rx_hz=o->rx; sm->vfo_ch.tx_hz=o->tx;
+    sm->vfo_ch.rx_tone=o->rx_tone; sm->vfo_ch.tx_tone=o->tx_tone;
+    sm->vfo_ch.mode=o->mode; sm->vfo_ch.timeslot=o->slot; sm->vfo_seeded=o->seeded;
+    if (o->vfo) enter_vfo(sm,now_ms);
+    else if (sm->view.vfo) leave_vfo(sm,now_ms);
+    return sm->view.vfo==o->vfo && (o->vfo?sm->view.ch.rx_hz==o->rx:sm->view.zone_pos==o->pos);
+}
+#endif
+
 #if CONFIG_BATTERY_SAVE
 static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 {

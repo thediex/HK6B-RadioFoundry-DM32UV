@@ -16,6 +16,9 @@
 #include "hrc_afsk.h"
 #include "radio/ref_trim.h"
 #include "radio/pa_keyup.h"
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+#include "radio/radio.h"
+#endif
 
 #define DAC_C_INIT		0x06E2u
 
@@ -105,6 +108,27 @@ static volatile bool tx_uhf;
 static volatile uint16_t tx_drive;	// DAC B value for the transmission
 static pa_keyup_t ku;			// the transmission's DMR key-up, set before the RF task is armed
 static uint16_t last_rssi_raw, last_noise_raw;
+#if CONFIG_DIAG
+// HK6B P127-F02D2: passive FM retune timing, no extra RF transactions.
+static hk6b_fc_timing_t fc_timing;
+static uint32_t fc_end_us;
+static bool fc_pending;
+_Static_assert(sizeof(hk6b_fc_timing_t) <= 24u, "FC timing RAM budget");
+
+void dm32_fc_timing(hk6b_fc_timing_t *out)
+{
+    uint32_t irq = hrc_irq_save();
+    *out = fc_timing;
+    hrc_irq_restore(irq);
+}
+static void fc_invalidate(void)
+{
+    uint32_t irq = hrc_irq_save();
+    fc_pending = false;
+    fc_timing.valid = 0;
+    hrc_irq_restore(irq);
+}
+#endif
 static bool pcm_on;		// a beep or DMR voice plays through the codec
 static bool rx_audio;		// the squelch is open (the radio's audio hook)
 static bool asleep;		// the receiver is powered down between listen windows (rx_sleep)
@@ -395,6 +419,9 @@ static void css_words(bool ctcss)
 
 static void set_mode(radio_mode_t m)
 {
+#if CONFIG_DIAG
+    fc_invalidate();
+#endif
 	wake();
 	if (m == mode) {
 		return;
@@ -424,6 +451,11 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am, 
 	if (!board_in_band(hz, false) || (am && (mode != RADIO_MODE_FM || rf_b))) {	// AM: not worked out on set-up B
 		return false;
 	}
+#if CONFIG_DIAG
+    fc_invalidate();
+    bool fc_measure = mode == RADIO_MODE_FM && !am && !keep;
+    uint32_t fc_begin = fc_measure ? hal_micros() : 0u;
+#endif
 	dmr_disarm();	// a retune ends DMR TX (the hotspot's rx() disarms too)
 	bool back = keep && mode == RADIO_MODE_DMR && have_rx && hz == rx_hz && !asleep;
 	wake();
@@ -461,6 +493,20 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am, 
 	have_rx = true;
 	transmitting = false;
 	speaker_source();
+#if CONFIG_DIAG
+    if (fc_measure) {
+        uint32_t end = hal_micros();
+        uint32_t irq = hrc_irq_save();
+        fc_timing.seq++;
+        fc_timing.hz = hz;
+        fc_timing.tune_us = end - fc_begin;
+        fc_timing.first_us = 0;
+        fc_timing.valid = 0;
+        fc_end_us = end;
+        fc_pending = true;
+        hrc_irq_restore(irq);
+    }
+#endif
 	return true;
 }
 
@@ -515,9 +561,15 @@ static void keyup_plan(uint32_t hz)
 
 static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
 {
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    if (radio_hk6b_fc_locked()) return false;
+#endif
 	if (!board_in_band(hz, true) || rf_unlocked) {
 		return false;
 	}
+#if CONFIG_DIAG
+    fc_invalidate();
+#endif
 	wake();
 	tx_uhf = hz >= UHF_FROM_HZ;
 	tx_drive = level_drive(hz, power);
@@ -693,6 +745,19 @@ static void status(radio_status_t *st)
 #endif
 	st->carrier = false;
 	st->tone_ok = mode != RADIO_MODE_FM || fd6818_rx_tone_ok(&fd, fd_tone(rx_tone.type));
+#if CONFIG_DIAG
+    if (fc_pending && mode == RADIO_MODE_FM && !transmitting && !asleep &&
+        have_rx && rx_hz == fc_timing.hz && !fd6818_am_on(&fd)) {
+        uint32_t now = hal_micros();
+        uint32_t irq = hrc_irq_save();
+        fc_timing.first_us = now - fc_end_us;
+        fc_timing.rssi = st->rssi_dbm;
+        fc_timing.noise = st->noise;
+        fc_timing.valid = 1;
+        fc_pending = false;
+        hrc_irq_restore(irq);
+    }
+#endif
 }
 
 // The speaker hears one of two sources (PTB15, checked on the radio): 1 = the FD6818's audio output directly (FM
@@ -844,6 +909,9 @@ static void rx_sleep(bool sleep)
 		return;
 	}
 	if (sleep) {
+#if CONFIG_DIAG
+        fc_invalidate();
+#endif
 		fd6818_rx_sleep(&fd, true, FD6818_MODE_FM);
 		lna(rx_hz, false);
 		asleep = true;

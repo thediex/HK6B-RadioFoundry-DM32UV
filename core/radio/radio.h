@@ -587,6 +587,22 @@ void radio_req_zone(uint16_t index);
 void radio_req_vfo(bool on);
 void radio_req_vfo_step(int8_t dir);
 void radio_req_bcast_seek(bool up);
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+#include "radio/hk6b_freqcopy.h"
+bool radio_hk6b_fc_request(bool start);
+bool radio_hk6b_fc_range(unsigned mode); /* 1 legacy, 2 local, 3 VHF, 4 UHF */
+bool radio_hk6b_fc_copy(uint32_t generation);
+bool radio_hk6b_fc_next(uint32_t generation);
+bool radio_hk6b_fc_custom(uint32_t lo, uint32_t hi);
+bool radio_hk6b_fc_dir(uint32_t generation, bool up);
+bool radio_hk6b_fc_pause(uint32_t generation);
+bool radio_hk6b_fc_exit(uint32_t generation, bool keep);
+bool radio_hk6b_fc_locked(void);
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+bool radio_hk6b_fm_session(uint32_t hz); // zero exits
+#endif
+void radio_hk6b_fc_snapshot(fc_t *f, uint32_t *gen, bool *locked);
+#endif
 void radio_req_vfo_set(uint32_t hz);		// RX frequency; TX keeps a split's offset where it can transmit, else = RX
 void radio_req_vfo_tx(uint32_t hz);		// the VFO's TX frequency (split), 0 = simplex; in the VFO only
 // Copy to VFO: what is in effect on the channel now (temporary changes too) becomes the VFO's own settings and the VFO

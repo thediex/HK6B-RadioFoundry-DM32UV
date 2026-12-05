@@ -2152,6 +2152,36 @@ static uint32_t hk6b_fm_decode(uint16_t code)
 {
     return code >= 1u && code <= 409u ? 87500000u + (uint32_t)(code - 1u) * 50000u : 0u;
 }
+void ui_hk6b_fm_open(void)
+{
+    if (!(ui_svc_features() & UI_FEAT_BCAST) || ui_st.entry || ptt_held || view->scan ||
+        view->hotspot || view->state != RS_IDLE) {
+        ui_toast("FM: radio busy"); return;
+    }
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    if (radio_hk6b_fc_locked() || (!view->vfo && view->temporary)) {
+        ui_toast("FM: radio busy / temporary channel"); return;
+    }
+    if (view->vfo && view->bcast) { ui_go_home(); return; }
+    uint32_t hz=hk6b_fm_decode(SETTINGS_FIELD(hk6b_fm_last));
+    if (!radio_hk6b_fm_session(hz ? hz : 100100000u)) { ui_toast("FM: queue busy"); return; }
+    ui_go_home();
+#else
+    if (view->vfo && !view->bcast && view->ch.mode != RADIO_MODE_FM) { ui_toast("FM: select FM"); return; }
+    if (view->vfo && view->bcast) { ui_go_home(); return; }
+    uint32_t hz=hk6b_fm_decode(SETTINGS_FIELD(hk6b_fm_last));
+    ui_go_home();
+    radio_req_vfo_set(hz ? hz : 100100000u);
+#endif
+}
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+static void hk6b_fm_close(void)
+{
+    if (ptt_held || view->scan || view->hotspot || radio_hk6b_fc_locked() ||
+        (view->state!=RS_IDLE && view->state!=RS_RX)) { ui_toast("FM: radio busy"); return; }
+    if (!radio_hk6b_fm_session(0)) ui_toast("FM: queue busy");
+}
+#endif
 static uint16_t hk6b_fm_next(const uint16_t fav[4], uint16_t current)
 {
     uint16_t first = 0, next = 0;
@@ -2313,8 +2343,41 @@ void ui_app_key(const input_event_t *ev)
 		return;
 	}
 #endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    /* After keyboard lock checks, before generic long BACK opens FC. */
+    if (sp==0 && stack[sp].scr==SCR_HOME && !ui_st.entry && view->vfo && view->bcast &&
+        ((ev->action==ACT_BACK && (ev->gesture==GESTURE_PRESS || ev->gesture==GESTURE_LONG)) ||
+         (ev->action==ACT_DIGIT_0 && ev->gesture==GESTURE_LONG))) {
+        hk6b_fm_close();
+        return;
+    }
+#endif
+    // HK6B F04I: long zero on Home uses the existing commercial FM entry.
+    // The current Speed Dial branch has no stored assignment lookup.
+    if (ev->action == ACT_DIGIT_0 && ev->gesture == GESTURE_LONG &&
+        sp == 0 && stack[sp].scr == SCR_HOME && !ui_st.entry &&
+        (ui_svc_features() & UI_FEAT_BCAST)) {
+        ui_hk6b_fm_open();
+        return;
+    }
+#endif
 	// Long BACK = Home from anywhere; long CONTEXT = the talk target picker (P3; as the keycap and the AnyTone radios)
 	if (ev->action == ACT_BACK && ev->gesture == GESTURE_LONG) {
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+        if (stack[sp].scr==SCR_HK6B_FC && ui_scr[SCR_HK6B_FC]->key(ev)) return;
+        // HK6B F04G: long BACK on Home opens the existing Frequency Copy selector.
+        // Keep the normal long-BACK behavior in menus and while editing a frequency.
+        if (sp == 0 && stack[sp].scr == SCR_HOME && !ui_st.entry) {
+            if (ptt_held || (view->state != RS_IDLE && view->state != RS_RX) ||
+                view->scan || view->hotspot || radio_hk6b_fc_locked()) {
+                ui_toast("Frequency Copy: radio busy");
+                return;
+            }
+            ui_push(SCR_HK6B_FC, 0);
+            return;
+        }
+#endif
 		ui_go_home();
 		return;
 	}
@@ -2375,6 +2438,12 @@ void ui_app_key(const input_event_t *ev)
 			return;
 #if CONFIG_BCAST_FM && CONFIG_VFO_FM
 		case ACT_HK6B_FM_RADIO:
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+            if (sp!=0 || ui_st.entry || !(ui_svc_features() & UI_FEAT_BCAST)) return;
+            if (view->vfo && view->bcast) hk6b_fm_close();
+            else ui_hk6b_fm_open();
+            return;
+#else
 			// HK6B F05: use the existing receive-only VFO path. Do not stop scans,
 			// interrupt calls, or change an already active non-broadcast VFO.
 			if (!(ui_svc_features() & UI_FEAT_BCAST) || sp != 0 || ui_st.entry ||
@@ -2387,6 +2456,7 @@ void ui_app_key(const input_event_t *ev)
                 radio_req_vfo_set(hz ? hz : 100100000u);
 			}
 			return;
+#endif
 #endif
 		case ACT_COPY_VFO:
 			copy_to_vfo();
@@ -2594,6 +2664,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 #endif
 	now = now_ms;
 	ui_st.now_ms = now_ms;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    ui_hk6b_fc_tick(stack[sp].scr == SCR_HK6B_FC);
+#endif
 #if CONFIG_BCAST_FM && CONFIG_VFO_FM
     hk6b_fm_remember(view, now_ms);
 #endif
@@ -2853,6 +2926,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 	battery_tick(v);
 	// A banner's countdown ticks; one that waits for the user has none
 	bool fast = v->state == RS_TX || stack[sp].scr == SCR_DIAG || (ui_st.banner.kind != UI_BANNER_NONE && !ui_st.banner.hold);
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    fast = fast || stack[sp].scr == SCR_HK6B_FC;
+#endif
 #if CONFIG_SUPPORT_INFO
 	fast = fast || (stack[sp].scr == SCR_ABOUT && ui_about_busy());	// each redraw hashes a step of the image
 #endif

@@ -583,7 +583,15 @@ static void test_hk6b_v04_to_v05(void)
         settings_t old, s;
         settings_stats_t st;
 
-        CHECK(sizeof(settings_t) == 420);
+        CHECK(sizeof(settings_t) == 432);
+    CHECK(SETTINGS_LAYOUT == 1);
+    CHECK(SETTINGS_PAGES == 2);
+    CHECK(SETTINGS_PAGE_BYTES == 236);
+    CHECK(offsetof(settings_t, hk6b_privacy_channel) == 408);
+    CHECK(offsetof(settings_t, hk6b_privacy_slot) == 416);
+    CHECK(offsetof(settings_t, hk6b_fm_last) == 420);
+    CHECK(offsetof(settings_t, hk6b_fm_fav) == 422);
+    CHECK(offsetof(settings_t, hk6b_fm_reserved) == 430);
         CHECK(offsetof(settings_t, hk6b_privacy_channel) == 408);
         CHECK(offsetof(settings_t, hk6b_privacy_slot) == 416);
 
@@ -1025,7 +1033,15 @@ static void test_settings_layout(void)
 		{ offsetof(settings_t, sig_fm), 403 },
 		{ offsetof(settings_t, reserved11), 406 },
 	};
-	CHECK(sizeof(settings_t) == 420);
+	CHECK(sizeof(settings_t) == 432);
+    CHECK(SETTINGS_LAYOUT == 1);
+    CHECK(SETTINGS_PAGES == 2);
+    CHECK(SETTINGS_PAGE_BYTES == 236);
+    CHECK(offsetof(settings_t, hk6b_privacy_channel) == 408);
+    CHECK(offsetof(settings_t, hk6b_privacy_slot) == 416);
+    CHECK(offsetof(settings_t, hk6b_fm_last) == 420);
+    CHECK(offsetof(settings_t, hk6b_fm_fav) == 422);
+    CHECK(offsetof(settings_t, hk6b_fm_reserved) == 430);
 	for (unsigned i = 0; i < sizeof(offs) / sizeof(offs[0]); i++) {
 		if (offs[i].got != offs[i].want) {
 			printf("FAIL settings_t field %u at %zu, layout 1 has it at %zu\n", i, offs[i].got, offs[i].want);
@@ -1343,6 +1359,133 @@ static void test_read_field(void)
 	      settings_zs_accept_of(s.zs_offers) == settings_zs_accept(&s));
 }
 
+
+/* HK6B: migrate the historical 420-byte record without moving
+ * existing fields, then persist the appended FM settings. */
+static void test_hk6b_fm_migration(void)
+{
+    settings_t old, s;
+    settings_stats_t st;
+
+    sim_flash_create(FLASH_SIZE, &map);
+    settings_defaults(&old);
+
+    old.squelch = 6;
+    old.brightness = 75;
+    old.vfo_rx_hz = 430362500u;
+    old.vfo2_rx_hz = 146520000u;
+
+    old.hk6b_privacy_channel[0] = 5;
+    old.hk6b_privacy_channel[1] = 7;
+    old.hk6b_privacy_channel[2] = 9;
+    old.hk6b_privacy_channel[3] = 11;
+
+    old.hk6b_privacy_slot[0] = 1;
+    old.hk6b_privacy_slot[1] = 2;
+    old.hk6b_privacy_slot[2] = 3;
+    old.hk6b_privacy_slot[3] = 255;
+
+    /* Values beyond the historical record must not be loaded. */
+    old.hk6b_fm_last = 249;
+    for (unsigned i = 0; i < 4; ++i)
+        old.hk6b_fm_fav[i] = 100 + i;
+
+    put_record(&map, 0, 0, 1,
+               SETTINGS_LAYOUT | (1u << SETTINGS_PAGE_SHIFT),
+               420 - SETTINGS_PAGE_BYTES,
+               (const uint8_t *)&old + SETTINGS_PAGE_BYTES,
+               true, true);
+
+    put_record(&map, 0, 1, 2,
+               SETTINGS_LAYOUT,
+               SETTINGS_PAGE_BYTES,
+               &old, true, true);
+
+    boot();
+    settings_read(&s);
+    settings_get_stats(&st);
+
+    CHECK(st.load == SETTINGS_UPGRADED);
+    CHECK(s.squelch == 6);
+    CHECK(s.brightness == 75);
+    CHECK(s.vfo_rx_hz == 430362500u);
+    CHECK(s.vfo2_rx_hz == 146520000u);
+
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK(s.hk6b_privacy_channel[i] ==
+              old.hk6b_privacy_channel[i]);
+        CHECK(s.hk6b_privacy_slot[i] ==
+              old.hk6b_privacy_slot[i]);
+        CHECK(s.hk6b_fm_fav[i] == 0);
+    }
+
+    CHECK(s.hk6b_fm_last == 0);
+    CHECK(s.hk6b_fm_reserved == 0);
+
+    /* Store four frequencies, including both commercial edges.
+       Encoding: 1 + (frequency_kHz - 87500) / 50. */
+    const uint16_t favorites[4] = { 1, 105, 253, 409 };
+
+    settings_t *w = settings_begin();
+
+    w->hk6b_fm_last = 253;
+
+    for (unsigned i = 0; i < 4; ++i)
+        w->hk6b_fm_fav[i] = favorites[i];
+
+    settings_end(100);
+    CHECK(settings_flush());
+
+    /* Reboot from persistent flash, not the previous RAM copy. */
+    boot();
+    settings_read(&s);
+    settings_get_stats(&st);
+
+    CHECK(st.load == SETTINGS_LOADED);
+    CHECK(s.hk6b_fm_last == 253);
+    CHECK(s.hk6b_fm_reserved == 0);
+    CHECK(s.squelch == 6);
+    CHECK(s.brightness == 75);
+    CHECK(s.vfo_rx_hz == 430362500u);
+    CHECK(s.vfo2_rx_hz == 146520000u);
+
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK(s.hk6b_fm_fav[i] == favorites[i]);
+        CHECK(s.hk6b_privacy_channel[i] ==
+              old.hk6b_privacy_channel[i]);
+        CHECK(s.hk6b_privacy_slot[i] ==
+              old.hk6b_privacy_slot[i]);
+    }
+
+    /* Updating one favorite must not alter the other settings. */
+    w = settings_begin();
+    w->hk6b_fm_fav[1] = 0;
+    w->hk6b_fm_last = 409;
+    settings_end(200);
+
+    CHECK(settings_flush());
+
+    boot();
+    settings_read(&s);
+    settings_get_stats(&st);
+
+    CHECK(st.load == SETTINGS_LOADED);
+    CHECK(s.hk6b_fm_last == 409);
+    CHECK(s.hk6b_fm_fav[0] == 1);
+    CHECK(s.hk6b_fm_fav[1] == 0);
+    CHECK(s.hk6b_fm_fav[2] == 253);
+    CHECK(s.hk6b_fm_fav[3] == 409);
+
+    for (unsigned i = 0; i < 4; ++i) {
+        CHECK(s.hk6b_privacy_channel[i] ==
+              old.hk6b_privacy_channel[i]);
+        CHECK(s.hk6b_privacy_slot[i] ==
+              old.hk6b_privacy_slot[i]);
+    }
+
+    CHECK(sim_flash_violations() == 0);
+}
+
 int main(void)
 {
 	test_journal_basic();
@@ -1361,6 +1504,7 @@ int main(void)
 	test_map_for();
 	test_settings_pages();
 	test_hk6b_v04_to_v05();
+    test_hk6b_fm_migration();
         test_settings_gateway_upgrade();
 	test_settings_power_levels();
 	test_settings_bad_records();

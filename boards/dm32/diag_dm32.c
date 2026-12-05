@@ -212,6 +212,45 @@ bool dm32_diag_line(uint8_t i, char *buf, uint8_t len)
 		break;
 	}
 #endif
+#if CONFIG_DMR
+    case 14:
+#else
+    case 10:
+#endif
+    {
+        hk6b_fc_timing_t t;
+        dm32_fc_timing(&t);
+        put(&o, "fc ");
+        put_u(&o, t.seq);
+        put(&o, " hz ");
+        put_u(&o, t.hz);
+        put(&o, " t ");
+        put_u(&o, t.tune_us);
+        put(&o, " f ");
+        put_u(&o, t.first_us);
+        put(&o, " v ");
+        put_u(&o, t.valid);
+        break;
+    }
+#if CONFIG_DMR
+    case 15:
+#else
+    case 11:
+#endif
+    {
+        hk6b_fc_timing_t t;
+        dm32_fc_timing(&t);
+        put(&o, "fc sample ");
+        put_u(&o, t.seq);
+        put(&o, " r ");
+        if (t.rssi < 0) put(&o, "-");
+        put_u(&o, (uint32_t)(t.rssi < 0 ? -(int32_t)t.rssi : t.rssi));
+        put(&o, " n ");
+        put_u(&o, t.noise);
+        put(&o, " v ");
+        put_u(&o, t.valid);
+        break;
+    }
 	default:
 		return false;
 	}

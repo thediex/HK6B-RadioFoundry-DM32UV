@@ -643,10 +643,26 @@ static void test_bcast_vfo(void)
 	run(30);
 	CHECK(sm.view.ch.rx_hz == 90100000);
 	req(RREQ_VFO_STEP_SIZE, 0);
-	// Down out of the broadcast band into the air band: AM there, the broadcast receiver off
+	// HK6B broadcast FM: keep the dial inside its circular band.
 	req(RREQ_VFO_SET, 108000000);
 	run(50);
-	CHECK(sm.view.am && !sm.view.bcast && !bc.on);
+	CHECK(sm.view.ch.rx_hz == 107900000 && sm.view.bcast && !sm.view.am && bc.khz == 107900);
+	req(RREQ_VFO_STEP, 1);
+	run(30);
+	CHECK(sm.view.ch.rx_hz == 87500000 && sm.view.bcast && bc.khz == 87500);
+	req(RREQ_VFO_STEP, -1);
+	run(30);
+	CHECK(sm.view.ch.rx_hz == 107900000 && sm.view.bcast && bc.khz == 107900);
+
+	// Explicit entry into the air band must still work.
+	req(RREQ_VFO_SET, 108025000);
+	run(50);
+	CHECK(sm.view.ch.rx_hz == 108025000 && sm.view.am && !sm.view.bcast && !bc.on);
+	req(RREQ_VFO_STEP, -1);
+	run(30);
+	CHECK(sm.view.ch.rx_hz == 108000000 && sm.view.am && !sm.view.bcast && !bc.on);
+
+	// Preserve the original AM-to-FM transition and TX protection.
 	req(RREQ_VFO_STEP, -1);
 	run(30);
 	CHECK(sm.view.ch.rx_hz == 107975000 && sm.view.bcast && !sm.view.am && bc.khz == 108000);	// the 50 kHz grid, rounded

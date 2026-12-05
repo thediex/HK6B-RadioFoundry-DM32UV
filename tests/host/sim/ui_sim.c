@@ -68,6 +68,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "ui_sim.h"
+#include "settings/settings.h"
+#include "radio/radio_bcast.h"
 #if CONFIG_SATELLITE_TLE
 #include "satellite/store.h"
 #endif
@@ -530,7 +532,7 @@ static void aprs_sim_reset(void)
 }
 bool ui_svc_aprs_view(aprs_view_t *v)
 {
-	static const uint32_t hz[APRS_REGION_COUNT] = { 144390000, 144800000, 145175000, 144575000, 144640000, 144640000, 0 };
+	static const uint32_t hz[APRS_REGION_COUNT] = { 144390000, 144800000, 145175000, 144575000, 144660000, 144640000, 0, 433775000 };
 	memset(v, 0, sizeof *v);
 	if (aprs_sim.off)
 		return false;
@@ -1308,12 +1310,35 @@ static uint32_t check_due, check_id;
 const radio_view_t *sim_view(void) { return &view; }
 void radio_get_view(radio_view_t *v) { *v = view; }
 uint32_t radio_view_serial(void) { return serial; }
+static bool bcast_rx;
+static settings_t sim_fm_settings;
+
+uint32_t settings_read_field(size_t offset, size_t size)
+{
+    uint32_t value = 0;
+    const uint8_t *p = (const uint8_t *)&sim_fm_settings;
+    if (offset > sizeof sim_fm_settings || size > sizeof sim_fm_settings - offset) return 0;
+    if (size == 1) return p[offset];
+    if (size == 2) { uint16_t v; memcpy(&v, p + offset, sizeof v); return v; }
+    if (size == 4) memcpy(&value, p + offset, sizeof value);
+    return value;
+}
+settings_t *settings_begin(void) { return &sim_fm_settings; }
+void settings_end(uint32_t now) { (void)now; } // writes already reside in simulated RAM; no flash
+
 static int32_t sim_step;	// UI_SET_VFO_STEP: 0 auto (the width's), else 10 Hz units
 static void changed(void)
 {
 	view.vfo_step_hz = sim_step == 833 ? 8333u : sim_step > 0 ? (uint32_t)sim_step * 10u :
 			   view.ch.bw == RADIO_BW_25K ? 25000u : 12500u;
 	view.vfo_step_auto = sim_step == 0;
+    view.bcast = bcast_rx && view.vfo && view.ch.mode == RADIO_MODE_FM &&
+                 view.ch.rx_hz >= 87500000u && view.ch.rx_hz <= 108000000u;
+    view.bcast_khz = view.bcast ? view.ch.rx_hz / 1000u : 0;
+    if (view.bcast) {
+        uint8_t step = ui_svc_setting_get(UI_SET_BCAST_STEP) == 100 ? RADIO_BCAST_STEP_100 : RADIO_BCAST_STEP_200_ODD;
+        view.vfo_step_hz = radio_bcast_step_hz(step);
+    }
 	serial++;
 }
 
@@ -1515,7 +1540,13 @@ static void sim_vfo_rx(uint32_t hz)
 void radio_req_vfo_step(int8_t dir)
 {
 	retune();
-	sim_vfo_rx(view.ch.rx_hz + dir * view.vfo_step_hz);
+	if (view.bcast) {
+        uint8_t step = ui_svc_setting_get(UI_SET_BCAST_STEP) == 100 ? RADIO_BCAST_STEP_100 : RADIO_BCAST_STEP_200_ODD;
+        uint32_t hz = radio_bcast_step(view.ch.rx_hz, dir, step);
+        if (hz > 108000000u) hz = 87500000u;
+        if (hz < 87500000u) hz = step == RADIO_BCAST_STEP_100 ? 108000000u : 107900000u;
+        sim_vfo_rx(hz);
+    } else sim_vfo_rx(view.ch.rx_hz + dir * view.vfo_step_hz);
 	view.ch.rx_hz = vfo_rx_hz;
 	view.ch.tx_hz = vfo_tx_hz;
 	changed();
@@ -1530,6 +1561,20 @@ void radio_req_vfo_set(uint32_t hz)
 	view.ch.rx_hz = vfo_rx_hz;
 	view.ch.tx_hz = vfo_tx_hz;
 	changed();
+}
+// Deterministic simulated stations, not an RF measurement.
+void radio_req_bcast_seek(bool up)
+{
+    static const uint32_t stations[] = { 88100000u, 92700000u, 100100000u, 107900000u };
+    if (!view.bcast || view.state == RS_TX || view.scan || view.hotspot) return;
+    unsigned n = sizeof stations / sizeof stations[0];
+    uint32_t target = up ? stations[0] : stations[n-1];
+    if (up) {
+        for (unsigned i = 0; i < n; ++i) if (stations[i] > view.ch.rx_hz) { target = stations[i]; break; }
+    } else {
+        for (unsigned i = n; i > 0; --i) if (stations[i-1] < view.ch.rx_hz) { target = stations[i-1]; break; }
+    }
+    radio_req_vfo_set(target);
 }
 void radio_req_vfo_tx(uint32_t hz)
 {
@@ -1644,7 +1689,7 @@ static void ptt(bool down)
 {
 	if (down) {
 		to_selected();	// the radio core transmits on the selected channel
-		if (view.ch.rx_only) {
+		if (view.ch.rx_only || view.bcast) {
 			view.state = RS_TX_DENIED;
 			view.tx_deny = TXDENY_RX_ONLY;
 			changed();
@@ -1738,7 +1783,7 @@ static uint16_t n_inbox;
 // the other screens look as on the radios with a knob
 static bool soft_volume;
 // The broadcast receiver (Settings > Talk & listen > FM broadcast step) only with the "bcast" token, the same way
-static bool bcast_rx;
+
 // P25 on this radio (UI_FEAT_P25: the VFO's mode tile offers it) only with the "p25" token; NXDN with "nxdn"
 static bool p25_radio;
 static bool nxdn_radio;
@@ -2606,6 +2651,8 @@ static void advance(uint32_t ms)
 
 void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
+    memset(&sim_fm_settings, 0, sizeof sim_fm_settings);
+    bcast_rx = false;
 	emergency_on = false;
 	sim_foreign = sim_held = false;
 	disp.width = g->w;

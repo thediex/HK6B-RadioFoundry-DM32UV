@@ -6454,11 +6454,227 @@ void ui_crash_tick(uint32_t now_ms)
 }
 #endif
 
+
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+static uint32_t fc_ui_gen;
+static bool fc_ui_owned, fc_ui_cancel;
+static uint8_t fc_ui_mode, fc_edit, fc_digits;
+static uint32_t fc_custom_lo, fc_custom_hi;
+static void fc_ui_enter(void)
+{
+    if (!fc_ui_cancel) { fc_ui_owned=false; fc_edit=0; fc_digits=0; }
+}
+void ui_hk6b_fc_tick(bool visible)
+{
+    if (!fc_ui_owned) return;
+    fc_t f; uint32_t gen; bool lock;
+    radio_hk6b_fc_snapshot(&f,&gen,&lock);
+    if (!visible && !fc_ui_cancel) fc_ui_cancel=true;
+    if (fc_ui_cancel) {
+        if (gen==fc_ui_gen && lock && f.state==FC_ERROR) {
+            fc_ui_owned=false; fc_ui_cancel=false; ui_toast("RF restore failed: restart"); ui_dirty();
+        } else if (gen==fc_ui_gen) (void)radio_hk6b_fc_exit(gen,false);
+        else if (gen+1u!=fc_ui_gen) {
+            fc_ui_owned=false; fc_ui_cancel=false;
+            if (f.state==FC_ERROR) ui_toast("Restore failed");
+            ui_dirty();
+        }
+    }
+
+}
+static void fc_ui_leave(void)
+{
+    if (fc_ui_owned) { fc_ui_cancel=true; ui_hk6b_fc_tick(false); }
+}
+static void fc_ui_center(const font_t *font,int y,const char *s,color_t c)
+{
+    ui_draw_title(font,4,y,gfx_width()-8,NULL,s,c);
+}
+static void fc_ui_freq(char *buf,size_t n,uint32_t hz)
+{
+    sbuf_t b; sb_init(&b,buf,n); sb_freq(&b,hz);
+}
+static uint32_t fc_digit_place(unsigned cursor)
+{
+    uint32_t place=100000000u;
+    for (unsigned i=0;i<cursor && i<6;i++) place/=10u;
+    return place;
+}
+static void fc_edit_digit(uint32_t *hz,unsigned cursor,unsigned digit)
+{
+    uint32_t place=fc_digit_place(cursor);
+    *hz=*hz-((*hz/place)%10u)*place+digit*place;
+}
+static void fc_edit_draw(const font_t *font,int y,uint32_t hz,bool active)
+{
+    char b[9];
+    for (unsigned i=0;i<7;i++) b[i+(i>=3)]=(char)('0'+(hz/fc_digit_place(i))%10u);
+    b[3]='.'; b[8]=0;
+    if(gfx_text_width(font,b)>gfx_width()-8) font=ui_layout.medium;
+    int x=(gfx_width()-gfx_text_width(font,b))/2;
+    gfx_text(font,x,y,b,ui_col.fg);
+    if(active) {
+        unsigned cursor=fc_digits>6?6:fc_digits;
+        unsigned i=cursor+(cursor>=3); char ch[2]={b[i],0};
+        b[i]=0; int dx=x+gfx_text_width(font,b);
+        gfx_fill(dx,y,gfx_text_width(font,ch),font->h,ui_col.focus);
+        gfx_text(font,dx,y,ch,ui_col.focus_fg);
+    }
+}
+static void fc_ui_draw(void)
+{
+    const ui_layout_t *L=&ui_layout; const radio_view_t *v=ui_view();
+    fc_t f; uint32_t gen; bool lock; char buf[32],a[20],b[20];
+    radio_hk6b_fc_snapshot(&f,&gen,&lock);
+    int w=gfx_width(), top, room;
+    gfx_clear(ui_col.bg); top=ui_draw_top(v,&ui_st,"Tools","Frequency Copy");
+    room=L->hint_y-top;
+    if (!fc_ui_owned) {
+        static const char *const labels[]={"LOCAL","VHF","UHF","CUSTOM"};
+        static const char *const detail[]={"VFO +/- 500 kHz","136 - 174 MHz","430 MHz first","Set start / end"};
+        if (fc_edit) {
+            fc_ui_center(L->medium,top+4,"CUSTOM RANGE",ui_col.focus);
+            fc_ui_center(L->small,top+room*25/100,"START MHz",fc_edit==1?ui_col.focus:ui_col.dim);
+            fc_edit_draw(L->large,top+room*35/100,fc_custom_lo,fc_edit==1);
+            fc_ui_center(L->small,top+room*55/100,"END MHz",fc_edit==2?ui_col.focus:ui_col.dim);
+            fc_edit_draw(L->large,top+room*65/100,fc_custom_hi,fc_edit==2);
+            fc_ui_center(L->tiny,top+room*82/100,"P1/P2 cursor  Hold BACK: return",ui_col.dim);
+            ui_draw_bottom(&ui_st,"0-9 edit  OK next  BACK delete"); return;
+        }
+        int h=room/4;
+        for (unsigned i=0;i<4;++i) {
+            int y=top+i*h; bool sel=i==fc_ui_mode;
+            if(sel) gfx_round_fill(4,y+1,w-8,h-2,ui_col.focus);
+            else gfx_rect(4,y+1,w-8,h-2,ui_col.line);
+            gfx_text(L->medium,10,y+3,labels[i],sel?ui_col.focus_fg:ui_col.fg);
+            if (h>=L->medium->h+L->tiny->h+5) gfx_text(L->tiny,10,y+L->medium->h+3,detail[i],sel?ui_col.focus_fg:ui_col.dim);
+        }
+        ui_draw_bottom(&ui_st,"Up/Down  OK select  Back"); return;
+    }
+    bool found=gen==fc_ui_gen && !lock && f.state==FC_FOUND;
+    bool pending=gen+1u==fc_ui_gen;
+    const char *state=fc_ui_cancel?"RETURNING":pending?"STARTING":lock?(f.state==FC_PAUSED?"PAUSED":f.dir<0?"SCANNING <":"SCANNING >"):found?"SIGNAL FOUND":f.state==FC_EMPTY?"NO SIGNAL":f.state==FC_CANCELLED?"CANCELLED":"NOT AVAILABLE";
+    fc_ui_center(L->medium,top+3,state,found?ui_col.rx:ui_col.focus);
+    fc_ui_freq(buf,sizeof buf,found?f.best_hz:f.hz);
+    const font_t *big=gfx_text_width(L->large,buf)<=w-8?L->large:L->medium;
+    fc_ui_center(big,top+room*20/100,buf,ui_col.fg);
+    fc_ui_center(L->tiny,top+room*20/100+big->h,"MHz / FM",ui_col.dim);
+    int y=top+room*48/100, gh=room*25/100, span=w-16;
+    if(found) {
+        int r=(v->vfo && v->ch.rx_hz==f.best_hz)?v->rssi_dbm:f.best_rssi;
+        sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_str(&sb,"RX  "); sb_i32(&sb,r); sb_str(&sb," dBm");
+        fc_ui_center(L->small,y,buf,ui_col.rx);
+        int lit=(r+130)*16/130; if(lit<0)lit=0;if(lit>16)lit=16;
+        for(int i=0;i<16;++i) gfx_fill(8+i*span/16,y+L->small->h+4,span/16-1,gh/2,i<lit?ui_col.rx:ui_col.line);
+        fc_ui_center(L->small,top+room*80/100,"OK: SAVE CHANNEL",ui_col.focus);
+    } else {
+        gfx_rect(7,y-1,span+2,gh+2,ui_col.line);
+        for(int i=0;i<16;++i) {int h=f.bins[i]*gh/130; if(h)gfx_fill(8+i*span/16,y+gh-h,span/16-1,h,ui_col.focus);}
+        if(f.band_hi>=f.band_lo && f.hz>=f.band_lo && f.hz<=f.band_hi) {
+            int x=8+(int)(((uint64_t)(f.hz-f.band_lo)*(span-1))/(f.band_hi-f.band_lo+1u));
+            gfx_vline(x,y,gh,ui_col.fg);
+        }
+        fc_ui_freq(a,sizeof a,f.band_lo); fc_ui_freq(b,sizeof b,f.band_hi);
+        gfx_text(L->tiny,8,y+gh+3,a,ui_col.dim);
+        gfx_text(L->tiny,w-8-gfx_text_width(L->tiny,b),y+gh+3,b,ui_col.dim);
+    }
+    if(lock && !pending) fc_ui_center(L->small,top+room*80/100,f.state==FC_PAUSED?"OK: RESUME":"OK: PAUSE",ui_col.focus);
+    ui_draw_bottom(&ui_st,found?"P1/P2 search  Hold OK: VFO":lock?"P1 < P2 >  BACK cancel":"OK: retry  BACK: ranges");
+}
+static bool fc_ui_key(const input_event_t *ev)
+{
+    if(ev->gesture==GESTURE_LONG && ev->action==ACT_BACK) {
+        if (fc_edit) { if(fc_edit==2) {fc_edit=1;fc_digits=0;} else fc_edit=0; ui_dirty(); return true; }
+        if(fc_ui_owned) {fc_ui_cancel=true;ui_hk6b_fc_tick(false);return true;}
+        ui_pop(); return true;
+    }
+    if(ev->gesture!=GESTURE_PRESS && !(ev->gesture==GESTURE_LONG && ev->action==ACT_SELECT)) return false;
+    fc_t f; uint32_t gen; bool lock;
+    radio_hk6b_fc_snapshot(&f,&gen,&lock);
+    int dir=ev->action==ACT_NAV_LEFT||ev->action==ACT_NAV_DOWN||ev->action==ACT_HOME_KEY_1?-1:
+        ev->action==ACT_NAV_RIGHT||ev->action==ACT_NAV_UP||ev->action==ACT_HOME_KEY_2?1:0;
+    if (!fc_ui_owned) {
+        if(fc_edit) {
+            uint32_t *n=fc_edit==1?&fc_custom_lo:&fc_custom_hi;
+            if(ev->action==ACT_BACK) {if(fc_digits) --fc_digits;fc_edit_digit(n,fc_digits,0);ui_dirty();return true;}
+            if(dir) {fc_digits=(uint8_t)((fc_digits+7+dir)%7);ui_dirty();return true;}
+            if(ev->action>=ACT_DIGIT_0 && ev->action<=ACT_DIGIT_9) {
+                fc_edit_digit(n,fc_digits>6?6:fc_digits,(unsigned)(ev->action-ACT_DIGIT_0));
+                if(fc_digits<7) ++fc_digits;
+                ui_dirty();return true;
+            }
+            if(ev->action==ACT_SELECT) {
+                if(ev->gesture!=GESTURE_PRESS) return true;
+                if(*n<136000000u || *n>480000000u || (*n>174000000u && *n<400000000u) || *n%12500u) {ui_toast("Band / 12.5k grid");return true;}
+                if(fc_edit==1) {fc_edit=2;fc_digits=0;ui_dirty();return true;}
+                uint32_t lo=fc_custom_lo,hi=fc_custom_hi;
+                if(!((lo>=136000000u && hi<=174000000u)||(lo>=400000000u && hi<=480000000u)) || hi<=lo || lo%12500u || hi%12500u) {ui_toast("Same band / 12.5k grid");return true;}
+                if(!lock && !fc_ui_cancel && radio_hk6b_fc_custom(lo,hi)) {fc_ui_gen=gen+1;fc_ui_owned=true;fc_edit=0;}
+                else ui_toast("Radio busy");
+                ui_dirty();return true;
+            }
+            return true;
+        }
+        int menu_dir=ev->action==ACT_NAV_UP?-1:ev->action==ACT_NAV_DOWN?1:dir;
+        if(menu_dir) {fc_ui_mode=(uint8_t)((fc_ui_mode+4+menu_dir)%4);ui_dirty();return true;}
+        if(ev->action==ACT_SELECT) {
+            if(ev->gesture!=GESTURE_PRESS) return true;
+            if(lock || fc_ui_cancel) {ui_toast("Radio busy");return true;}
+            if(fc_ui_mode==3) {fc_edit=1;fc_digits=0;fc_custom_lo=430000000u;fc_custom_hi=431000000u;}
+            else if(radio_hk6b_fc_range(fc_ui_mode+2u)) {fc_ui_gen=gen+1;fc_ui_owned=true;}
+            else ui_toast("Radio busy");
+            ui_dirty();return true;
+        }
+        return false;
+    }
+    bool found=gen==fc_ui_gen && !lock && f.state==FC_FOUND;
+    if(fc_ui_cancel) return true;
+    if(dir && gen==fc_ui_gen && (lock||found)) {if(!radio_hk6b_fc_dir(gen,dir>0))ui_toast("Radio busy");ui_dirty();return true;}
+    if(ev->action==ACT_BACK) {
+        fc_ui_cancel=true;ui_hk6b_fc_tick(false);ui_dirty();return true;
+    }
+    if(ev->gesture==GESTURE_LONG) {
+        if(found && radio_hk6b_fc_exit(gen,true)) {fc_ui_owned=false;ui_go_home();}
+        return true;
+    }
+    if(ev->action==ACT_SELECT && gen==fc_ui_gen && lock) {
+        if(!radio_hk6b_fc_pause(gen)) ui_toast("Radio busy");
+        ui_dirty();return true;
+    }
+    if(ev->action==ACT_SELECT && gen==fc_ui_gen && !lock && !found) {
+        bool ok=fc_ui_mode==3?radio_hk6b_fc_custom(fc_custom_lo,fc_custom_hi):radio_hk6b_fc_range(fc_ui_mode+2u);
+        if(ok) fc_ui_gen=gen+1; else ui_toast("Radio busy");
+        ui_dirty();return true;
+    }
+    if(ev->action==ACT_SELECT && found) {
+#if CONFIG_CHANNEL_EDIT
+        const radio_view_t *v=ui_view();
+        if(!v->vfo || v->ch.rx_hz!=f.best_hz || v->ch.tx_hz!=f.best_hz || v->state==RS_TX) {ui_toast("Wait for VFO");return true;}
+        uint16_t num=codeplug_free_channel();
+        if(!num) {ui_toast("No free channel");return true;}
+        ced_from_current=true;ui_push(SCR_CHANNEL,num);
+        fc_ui_cancel=true;ui_hk6b_fc_tick(false);
+#else
+        ui_toast("Channel edit unavailable");
+#endif
+        return true;
+    }
+    return true;
+}
+static const ui_scr_def_t fc_ui_screen={
+    .name="frequency-copy", .flags=SF_FIELD,
+    .prefix=TRN(TITLE_TOOLS,"Tools"), .draw=fc_ui_draw,.key=fc_ui_key,.enter=fc_ui_enter,
+#if CONFIG_BACKLIGHT_TEST || CONFIG_SATELLITE_TLE
+    .leave=fc_ui_leave,
+#endif
+};
+#endif
+
 // ======================= Tools =======================
 
 // Every tool keeps its number on every radio and build, so a key path (OK 6 7: Diagnostics; tests/hil/test_ui.py and the
 // user guide) is the same everywhere. A build without diagnostics skips 7, and one without satellite skips 9.
-enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_COUNT };
+enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_HK6B_FC, T_HK6B_FM, T_COUNT };
 
 // A tool this build doesn't have is left out of the list
 static bool tool_shown(uint16_t i)
@@ -6467,7 +6683,21 @@ static bool tool_shown(uint16_t i)
 	if (i == T_ZONE_OFFER)
 		return offer_waiting();	// 0 on the keypad: only while another radio's zone waits
 #endif
-	return (i != T_DIAG || CONFIG_DIAG) && i != T_ZONE_OFFER && (i != T_SATELLITE || CONFIG_SATELLITE_TLE);
+	if (i == T_HK6B_FC) {
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+        return true;
+#else
+        return false;
+#endif
+    }
+    if (i == T_HK6B_FM) {
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+        return true;
+#else
+        return false;
+#endif
+    }
+    return (i != T_DIAG || CONFIG_DIAG) && i != T_ZONE_OFFER && (i != T_SATELLITE || CONFIG_SATELLITE_TLE);
 }
 
 static uint16_t tools_last;	// the highest tool's number, found on each count (the list counts before the hint)
@@ -6517,8 +6747,8 @@ static void tools_item(uint16_t row, ui_item_t *it)
 	uint16_t i = tools_row(row);
 	if (i >= T_COUNT)
 		return;
-	str_copy(it->label, sizeof it->label, tr(names[i]));
-	item_num(it, (uint16_t)(i + 1u));	// the tool's own number, not its row (see the enum)
+	str_copy(it->label, sizeof it->label, i==T_HK6B_FC ? "Frequency Copy" : i==T_HK6B_FM ? "Radio FM" : tr(names[i]));
+	item_num(it, (uint16_t)(i + 1u));
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
 	switch (i) {
@@ -6604,6 +6834,12 @@ static void tools_select(uint16_t row, bool hold)
 	case T_APRS: ui_push(SCR_APRS, 0); break;
 	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
 	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    case T_HK6B_FC: ui_push(SCR_HK6B_FC,0); break;
+#endif
+#if CONFIG_BCAST_FM && CONFIG_VFO_FM
+    case T_HK6B_FM: ui_hk6b_fm_open(); break;
+#endif
 	default: break;
 	}
 }
@@ -8282,7 +8518,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
 	[SCR_MESSAGE_READ] = &message_read_screen,
 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
-	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
+	#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
+    [SCR_HK6B_FC] = &fc_ui_screen,
+#endif
+    [SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK
 	[SCR_INCOMING_CALL] = &incoming_call_screen,
