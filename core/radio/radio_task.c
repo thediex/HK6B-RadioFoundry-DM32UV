@@ -9,6 +9,17 @@
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
 #include "board.h"
 #include "radio/beep.h"
+#include "debuglink/dlog.h"
+#if CONFIG_SUBTONE
+#include "radio/tones.h"
+#if CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+extern void hrc_fm_rx_stats(uint32_t *halves, uint32_t *dropped);
+#endif
+extern bool dm32_fc_ctcss_set(uint16_t hz_x10);
+extern bool dm32_fc_ctcss_update(uint16_t hz_x10);
+extern bool dm32_fc_ctcss_pair(uint16_t a, uint16_t b);
+extern uint8_t dm32_fc_ctcss_pair_status(void);
+#endif
 #endif
 #include "radio/radio_sm.h"
 #include "radio/radio_trunk.h"
@@ -20,6 +31,7 @@
 #endif
 #if CONFIG_DMR
 #include "dmr/call/dmr_call.h"
+#include "dmr/call/dmr_lc.h"
 #endif
 #if CONFIG_DMR_DATA_CORE
 #include "dmr/dmrDataService.h"
@@ -122,7 +134,199 @@ static volatile bool fc_rf_lock;
 static radio_fc_origin_t fc_origin;
 static bool fc_session;
 static bool fc_shared_locked, fc_restore_fault, fc_ptt_inhibit, fc_auto_listen;
+/* F04B7A: bounded acquisition diagnostics; no changes to RF decisions. */
+static struct {
+    uint32_t peak_hz, start_ms;
+    int16_t peak_rssi;
+    uint8_t n, weak, noisy, good, peak_noise;
+} fc_diag;
+static void fc_diag_reset(void)
+{
+    memset(&fc_diag,0,sizeof fc_diag);
+}
+static void fc_diag_flush(void)
+{
+    if (!fc_diag.n) return;
+    dlog("FC7 n=%u weak=%u noise=%u ok=%u ms=%u",
+         (unsigned)fc_diag.n,(unsigned)fc_diag.weak,(unsigned)fc_diag.noisy,
+         (unsigned)fc_diag.good,(unsigned)(hal_millis()-fc_diag.start_ms));
+    dlog("FC7 peak=%u rssi=%d noise=%u state=%u",
+         (unsigned)fc_diag.peak_hz,(int)fc_diag.peak_rssi,
+         (unsigned)fc_diag.peak_noise,(unsigned)fc.state);
+    fc_diag_reset();
+}
+static void fc_diag_sample(uint32_t hz, int16_t rssi, uint8_t noise)
+{
+    if (!fc_diag.n) fc_diag.start_ms=hal_millis();
+    if (!fc_diag.n || rssi>fc_diag.peak_rssi) {
+        fc_diag.peak_hz=hz; fc_diag.peak_rssi=rssi; fc_diag.peak_noise=noise;
+    }
+    ++fc_diag.n;
+    if (rssi < -85) ++fc_diag.weak;
+    else if (noise > 63) ++fc_diag.noisy;
+    else ++fc_diag.good;
+    if (fc_diag.n>=32) fc_diag_flush();
+}
 
+#if CONFIG_DMR
+/* F05D: RX-only sync and validated air parameters; no call stack or TX operations. */
+static uint8_t fc_dmr_state, fc_dmr_shared;
+static volatile uint8_t fc_dmr_meta_rx;
+static uint8_t fc_dmr_meta_shared;
+/* F38/F54/F55: voice LC header destination on any frequency; no changes to RX policy.
+ * The LC header travels in clear even when the voice payload is encrypted.
+ * Result: bits 0-23 destination, bit 31 private call (ID), bit 30 privacy service flag. */
+#define FC_DMR_DST_PRIVATE 0x80000000u
+#define FC_DMR_DST_ENC     0x40000000u
+static volatile uint32_t fc_dmr_lab_tg_rx;
+static uint32_t fc_dmr_lab_tg_shared;
+/* F57 diagnostic: voice LCs decoded in this search and the last FID/FLCO seen. */
+static volatile uint8_t fc_dmr_lc_n, fc_dmr_lc_fid, fc_dmr_lc_flco;
+/* F58: shared word bits 24-25 RAS (0 unknown, 1 no, 2 probable), bits 28-29 TS of the LC.
+ * RAS is a heuristic: LC headers/terminators whose slot type decodes but whose LC check
+ * fails, with no valid one heard (an RAS key alters that check). Weak signal can mimic it. */
+#define FC_DMR_TS_SHIFT  28u
+#define FC_DMR_RAS_SHIFT 24u
+static volatile uint8_t fc_dmr_hdr_ok, fc_dmr_hdr_bad;
+static bool fc_dmr_continuous;     /* manual DMR FIND: listen until BACK */
+static uint32_t fc_dmr_tg_logged;
+static uint32_t fc_dmr_lab_header_tg(const dmr_burst_t *b)
+{
+    uint8_t lc[DMR_LC_BYTES];
+    dmr_lc_t l;
+    /* F54: any color code and any sync family already accepted by fc_dmr_event (MS, BS, TS1, TS2). */
+    if (!b->crc_ok || !b->in_step || b->cc > 15u) return 0;
+    if (b->kind == DMR_BURST_VOICE_LC_HEADER || b->kind == DMR_BURST_TERMINATOR_LC) {
+        if (b->pi) return 0;
+        /* Require parity validation on the current header/terminator, never stale LC. */
+        const uint8_t mask = b->kind == DMR_BURST_VOICE_LC_HEADER ?
+            DMR_RS_MASK_VOICE_HEADER : DMR_RS_MASK_TERMINATOR;
+        if (b->len >= DMR_LC_FULL_BYTES) {
+            if (dmr_lc_decode_full(b->payload, mask, lc) < 0 &&
+                dmr_lc_decode_full(b->payload, 0, lc) < 0) return 0;
+        } else {
+            if (!b->lc_valid) return 0;
+            memcpy(lc, b->lc, DMR_LC_BYTES);
+        }
+    } else if (b->kind == DMR_BURST_VOICE && b->lc_valid) {
+        /* F57 late entry: embedded LC completed at voice F. The driver only flags an LC
+         * of this reception (dmr_call.c rx_late_entry relies on the same contract). */
+        memcpy(lc, b->lc, DMR_LC_BYTES);
+    } else return 0;
+    dmr_lc_unpack(lc, &l);
+    fc_dmr_lc_fid=l.fid; fc_dmr_lc_flco=l.flco;
+    if (fc_dmr_lc_n<255u) fc_dmr_lc_n++;
+    /* F57: FID and PF are not filtered, as in the DMR call stack (Motorola FID 0x10 etc.). */
+    if (l.flco != DMR_FLCO_GROUP_VOICE && l.flco != DMR_FLCO_UNIT_VOICE) return 0;
+    uint32_t dst = l.dst & 0x00FFFFFFu;
+    if (!dst) return 0;
+    if (l.flco == DMR_FLCO_UNIT_VOICE) dst |= FC_DMR_DST_PRIVATE;
+    if (l.svc & DMR_SVC_PRIVACY) dst |= FC_DMR_DST_ENC;
+    return dst;
+}
+static bool fc_dmr_mode;
+/* F33/F54/F55: temporary origin for an unprotected DMR memory; probe on any frequency. */
+static bool fc_dmr_lab_origin;
+static uint32_t fc_dmr_lab_hz;  /* origin memory RX frequency, checked on return */
+static volatile bool fc_dmr_accept, fc_dmr_seen;
+static void fc_dmr_event(const dmr_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    if (ev->kind != DMR_EV_BURST_RX || !ev->burst) return;
+    const dmr_burst_t *b=ev->burst;
+    if (!b->in_step || b->sync < DMR_SYNC_MS || b->sync > DMR_SYNC_TS2) return;
+    /* F58 RAS heuristic counters (headers and terminators only, before the CRC filter). */
+    if (fc_dmr_accept && (b->kind==DMR_BURST_VOICE_LC_HEADER || b->kind==DMR_BURST_TERMINATOR_LC)) {
+        if (b->crc_ok) { if (fc_dmr_hdr_ok<255u) fc_dmr_hdr_ok++; }
+        else if (fc_dmr_hdr_bad<255u) fc_dmr_hdr_bad++;
+    }
+    if (!b->crc_ok) return;
+    uint32_t tg = fc_dmr_lab_header_tg(b);
+    if (tg && (b->ts==1 || b->ts==2) &&
+        (b->sync==DMR_SYNC_BS || b->sync==DMR_SYNC_TS1 || b->sync==DMR_SYNC_TS2))
+        tg |= (uint32_t)b->ts << FC_DMR_TS_SHIFT;
+    taskENTER_CRITICAL();
+    if (fc_dmr_accept) {
+        /* F58: follow the latest call (TG/ID changes are shown while listening). */
+        if (tg) fc_dmr_lab_tg_rx=tg;
+        fc_dmr_seen=true;
+        /* Voice burst A carries no CC. Never present its modem CC as received. */
+        if ((unsigned)b->cc<=15u && !(b->kind==DMR_BURST_VOICE && b->voice_index%6u==0u)) {
+            unsigned ts=0;
+            if ((b->ts==1 || b->ts==2) &&
+                (b->sync==DMR_SYNC_BS || b->sync==DMR_SYNC_TS1 || b->sync==DMR_SYNC_TS2))
+                ts=(unsigned)b->ts;
+            if (!(fc_dmr_meta_rx&0x30u))
+                fc_dmr_meta_rx=(uint8_t)(0x80u | (ts<<4) | (unsigned)b->cc);
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+bool radio_hk6b_fc_dmr(uint32_t generation)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=13,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+bool radio_hk6b_fc_dmr_manual(uint32_t hz)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=14,.arg2=hz};
+    return requests != NULL && send(&req,0);
+}
+uint8_t radio_hk6b_fc_dmr_meta(uint32_t generation)
+{
+    uint8_t v=0;
+    if (view_lock != NULL) {
+        xSemaphoreTake(view_lock,portMAX_DELAY);
+        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH)) v=fc_dmr_meta_shared;
+        xSemaphoreGive(view_lock);
+    }
+    return v;
+}
+uint32_t radio_hk6b_fc_dmr_lab_tg(uint32_t generation)
+{
+    uint32_t v=0;
+    if (view_lock != NULL) {
+        xSemaphoreTake(view_lock,portMAX_DELAY);
+        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH)) v=fc_dmr_lab_tg_shared;
+        xSemaphoreGive(view_lock);
+    }
+    return v;
+}
+uint8_t radio_hk6b_fc_dmr_view(uint32_t generation)
+{
+    uint8_t v=FC_DMR_IDLE;
+    if (view_lock != NULL) {
+        xSemaphoreTake(view_lock,portMAX_DELAY);
+        if (generation==fc_shared_gen) v=fc_dmr_shared;
+        xSemaphoreGive(view_lock);
+    }
+    return v;
+}
+#endif
+
+#if CONFIG_SUBTONE
+static fc_ctcss_view_t css, css_shared;
+static uint32_t css_due;
+static uint8_t css_phase, css_good, css_bad;
+static bool css_dual, css_probe;
+static bool css_fast;
+_Static_assert(2*sizeof(fc_ctcss_view_t)+sizeof(uint32_t)+3u+3*sizeof(bool) <= 32u, "P128 CTCSS state budget");
+bool radio_hk6b_fc_ctcss(uint32_t generation)
+{
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=12,.arg2=generation};
+    return requests != NULL && send(&req,0);
+}
+fc_ctcss_view_t radio_hk6b_fc_ctcss_view(uint32_t generation)
+{
+    fc_ctcss_view_t v={0};
+    if (view_lock != NULL) {
+        xSemaphoreTake(view_lock,portMAX_DELAY);
+        if (generation==fc_shared_gen) v=css_shared;
+        xSemaphoreGive(view_lock);
+    }
+    return v;
+}
+#endif
 bool radio_hk6b_fc_locked(void) { return fc_rf_lock; }
 
 bool radio_hk6b_fc_request(bool start)
@@ -284,11 +488,175 @@ static bool fc_prepare(unsigned mode)
     return fc_allowed(true);
 }
 
+#if CONFIG_SUBTONE && CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+/* B7C3 diagnostic only: five fixed-frequency correlators, one second. */
+#define CSS_PCM_N 8000u
+#define CSS_PCM_BINS 5u
+static const float css_pcm_coef[CSS_PCM_BINS]={1.9972315980f, 1.9938346675f, 1.9906749276f, 1.9603039596f, 1.4142135624f};
+typedef struct {
+    float q1[CSS_PCM_BINS], q2[CSS_PCM_BINS], energy;
+    int64_t sum;
+    uint64_t squares;
+    int16_t lo, hi;
+    float lp60, lp300, lp3000, low_energy, voice_energy;
+    uint32_t n;
+} css_pcm_measure_t;
+static void css_pcm_feed(css_pcm_measure_t *m, int16_t sample)
+{
+    float x=(float)sample/32768.0f;
+    m->energy+=x*x;
+    if (!m->n) { m->lo=m->hi=sample; m->lp60=m->lp300=m->lp3000=x; }
+    if (sample<m->lo) m->lo=sample;
+    if (sample>m->hi) m->hi=sample;
+    m->sum+=sample;
+    m->squares+=(uint64_t)((int32_t)sample*(int32_t)sample);
+    m->lp60+=0.046030f*(x-m->lp60);
+    m->lp300+=0.209919f*(x-m->lp300);
+    m->lp3000+=0.905220f*(x-m->lp3000);
+    float low=m->lp300-m->lp60, voice=m->lp3000-m->lp300;
+    m->low_energy+=low*low;
+    m->voice_energy+=voice*voice;
+    for (unsigned i=0;i<CSS_PCM_BINS;i++) {
+        float q=x+css_pcm_coef[i]*m->q1[i]-m->q2[i];
+        m->q2[i]=m->q1[i]; m->q1[i]=q;
+    }
+    m->n++;
+}
+static unsigned css_pcm_permille(const css_pcm_measure_t *m,unsigned i)
+{
+    if (!m->n || m->energy<=0.0f) return 0;
+    float a=m->q1[i], b=m->q2[i];
+    float v=2000.0f*(a*a+b*b-css_pcm_coef[i]*a*b)/((float)m->n*m->energy);
+    if (!(v>0.0f)) return 0;
+    return v>=1000.0f ? 1000u : (unsigned)(v+0.5f);
+}
+static uint32_t css_pcm_ac_ms(const css_pcm_measure_t *m)
+{
+    if (!m->n) return 0;
+    uint64_t n=m->n;
+    return (uint32_t)((n*m->squares-(uint64_t)(m->sum*m->sum))/(n*n));
+}
+static uint32_t css_pcm_band_ms(float e,uint32_t n)
+{
+    return n ? (uint32_t)(e/(float)n*1073741824.0f) : 0;
+}
+static css_pcm_measure_t css_pcm_m;
+static bool css_pcm_active, css_pcm_attempted;
+static uint32_t css_pcm_start_ms, css_pcm_drop0, css_pcm_half0;
+static size_t css_pcm_heap0;
+static unsigned css_pcm_skip;
+static void css_pcm_stop(void)
+{
+    if (css_pcm_active) {
+        board.afsk->rx_stop();
+        css_pcm_active=false;
+    }
+}
+static bool css_pcm_begin(uint32_t now)
+{
+    css_pcm_attempted=true;
+    if (board.afsk==NULL || board.afsk->rx_start==NULL || board.afsk->rx_read==NULL ||
+        board.afsk->rx_stop==NULL || board.afsk->rx_rate_hz!=8000u) return false;
+    css_pcm_heap0=xPortGetFreeHeapSize();
+    hrc_fm_rx_stats(&css_pcm_half0,&css_pcm_drop0);
+    if (!board.afsk->rx_start()) { dlog("B7C3 PCM start failed heap=%u",(unsigned)css_pcm_heap0); return false; }
+    css_pcm_active=true;
+    css_pcm_start_ms=now;
+    css_pcm_skip=256u;
+    memset(&css_pcm_m,0,sizeof css_pcm_m);
+    dlog("B7C3 PCM start heap=%u/%u",(unsigned)css_pcm_heap0,(unsigned)xPortGetFreeHeapSize());
+    return true;
+}
+static void css_pcm_report(void)
+{
+    uint32_t h,d;
+    hrc_fm_rx_stats(&h,&d);
+    css_pcm_stop();
+    dlog("B7C3 PCM n=%u halves=%u drops=%u heap=%u",(unsigned)css_pcm_m.n,(unsigned)(h-css_pcm_half0),(unsigned)(d-css_pcm_drop0),(unsigned)xPortGetFreeHeapSize());
+    dlog("B7C3 PCM permille 67=%u 100=%u 123=%u 254.1=%u 1000=%u",css_pcm_permille(&css_pcm_m,0),css_pcm_permille(&css_pcm_m,1),css_pcm_permille(&css_pcm_m,2),css_pcm_permille(&css_pcm_m,3),css_pcm_permille(&css_pcm_m,4));
+    if (css_pcm_m.n) {
+        dlog("B7C9 PCM level min=%d max=%d dc=%d ac_ms=%u",(int)css_pcm_m.lo,(int)css_pcm_m.hi,(int)(css_pcm_m.sum/(int64_t)css_pcm_m.n),(unsigned)css_pcm_ac_ms(&css_pcm_m));
+        dlog("B7C9 PCM bands low_ms=%u voice_ms=%u",(unsigned)css_pcm_band_ms(css_pcm_m.low_energy,css_pcm_m.n),(unsigned)css_pcm_band_ms(css_pcm_m.voice_energy,css_pcm_m.n));
+    }
+}
+/* Bounded work per service; all capture exits release the existing APRS ring. */
+static bool css_pcm_service(uint32_t now)
+{
+    int16_t buf[32];
+    for (unsigned k=0;k<16u && css_pcm_m.n<CSS_PCM_N;k++) {
+        uint16_t n=board.afsk->rx_read(buf,32u);
+        if (!n) break;
+        for (unsigned j=0;j<n && css_pcm_m.n<CSS_PCM_N;j++) {
+            if (css_pcm_skip) css_pcm_skip--;
+            else css_pcm_feed(&css_pcm_m,buf[j]);
+        }
+    }
+    if (css_pcm_m.n>=CSS_PCM_N || now-css_pcm_start_ms>=1800u) {
+        css_pcm_report();
+        return false;
+    }
+    return true;
+}
+#endif
+
+#if CONFIG_DMR
+/* The conventional state machine owns the return to the original DMR memory. */
+static bool fc_dmr_lab_return(void)
+{
+    if (!fc_dmr_lab_origin) return true;
+    bool ok=radio_sm_fc_return(&sm,&fc_origin,hal_millis());
+    ok=ok && !sm.view.vfo && sm.view.ch.rx_hz==fc_dmr_lab_hz &&
+        sm.view.ch.mode==RADIO_MODE_DMR && sm.board_mode==RADIO_MODE_DMR &&
+        sm.dmr_running;
+    dlog("F33 lab return=%u",(unsigned)ok);
+    if (!ok) {
+        fc.state=FC_ERROR; fc.best_hz=0;
+        fc_dmr_state=FC_DMR_REJECT;
+        fc_restore_fault=true; fc_rf_lock=true;
+        return false;
+    }
+    fc_dmr_lab_origin=false;
+    return true;
+}
+#endif
 static void fc_restore(void)
 {
     if (!fc_rf_lock || fc_restore_fault) return;
+    fc_diag_flush();
+#if CONFIG_DMR
+    if (fc_dmr_mode) {
+        taskENTER_CRITICAL();
+        fc_dmr_accept=false;
+        taskEXIT_CRITICAL();
+        board.dmr->stop();
+        board.radio->set_mode(RADIO_MODE_FM);
+        fc_dmr_mode=false;
+        fc_dmr_continuous=false;
+        if (fc_dmr_state==FC_DMR_SEARCH) fc_dmr_state=FC_DMR_IDLE;
+    }
+#endif
+#if CONFIG_SUBTONE && CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+    css_pcm_stop();
+#endif
+#if CONFIG_SUBTONE
+    if ((css.state==FC_CTCSS_SCAN || css.state==FC_CTCSS_WAIT)) css.state=FC_CTCSS_CANCEL;
+#endif
+#if CONFIG_DMR
+    if (fc_dmr_lab_origin) {
+        if (!fc_dmr_lab_return()) return;
+        fc_rf_lock=false;
+        return;
+    }
+#endif
     if (!board.radio->rx(sm.view.ch.rx_hz, (radio_bw_t)sm.view.ch.bw, &sm.view.ch.rx_tone)) {
-        fc.state=FC_ERROR; fc.best_hz=0; fc_restore_fault=true; return;
+        fc.state=FC_ERROR; fc.best_hz=0; fc_restore_fault=true;
+#if CONFIG_DMR
+        fc_dmr_state=FC_DMR_REJECT;
+#endif
+#if CONFIG_SUBTONE
+        css=(fc_ctcss_view_t){.state=FC_CTCSS_REJECT};
+#endif
+        return;
     }
     board.radio->audio(sm.audio_out > 0);
 #if CONFIG_BATTERY_SAVE
@@ -299,10 +667,255 @@ static void fc_restore(void)
     fc_rf_lock=false;
 }
 
+#if CONFIG_DMR
+static void fc_dmr_probe(uint32_t hz)
+{
+    static const subtone_t none={TONE_NONE,0};
+    /* F55: RX only on any frequency; CC follows RX. Passive layer-2 timing (proven in LAB) receives
+     * direct and repeater bursts alike; the repeater flag only changes TX slot following. */
+    static const dmr_config_t lab_cfg={.own_id=0,.cc=-1,.access=DMR_ACCESS_POLITE_ALL,.repeater=false};
+    fc_dmr_state=FC_DMR_REJECT;
+    if (!fc_allowed(true) || fc_ptt_inhibit || !fc_comm_hz(hz) ||
+        !board.dmr || !board.dmr->start || !board.dmr->stop || !board.radio->set_mode) {
+        dlog("F29 reject allowed=%u safe=%u ptt=%u band=%u",
+             (unsigned)fc_allowed(true), (unsigned)fc_safe(true),
+             (unsigned)fc_ptt_inhibit, (unsigned)fc_comm_hz(hz));
+        dlog("F29 vfo=%u mode=%u board=%u dmr=%u",
+             (unsigned)sm.view.vfo, (unsigned)sm.view.ch.mode,
+             (unsigned)sm.board_mode, (unsigned)sm.dmr_running);
+        dlog("F29 state=%u monitor=%u retune=%u reload=%u",
+             (unsigned)sm.view.state, (unsigned)sm.view.monitor,
+             (unsigned)(sm.retune_due || sm.retune_pending), (unsigned)sm.reload_pending);
+        return;
+    }
+    fc_rf_lock=true;
+    fc_restore_fault=false;
+    board.radio->audio(false);
+    fc_dmr_mode=true;
+    board.radio->set_mode(RADIO_MODE_DMR);
+    if (!board.radio->rx(hz,RADIO_BW_12K5,&none)) {
+        dlog("F29 reject rx"); fc_restore(); return;
+    }
+    taskENTER_CRITICAL();
+    fc_dmr_seen=false; fc_dmr_meta_rx=0; fc_dmr_lab_tg_rx=0; fc_dmr_accept=true;
+    fc_dmr_lc_n=0; fc_dmr_lc_fid=0; fc_dmr_lc_flco=0;
+    fc_dmr_hdr_ok=0; fc_dmr_hdr_bad=0; fc_dmr_tg_logged=0;
+    taskEXIT_CRITICAL();
+    /* F59: the proven passive RX configuration for every origin (VFO FM included). */
+    if (!board.dmr->start(&lab_cfg,fc_dmr_event,NULL)) {
+        dlog("F29 reject start"); fc_restore(); return;
+    }
+    dlog("F29 search started");
+    fc_dmr_state=FC_DMR_SEARCH;
+    fc_started_ms=hal_millis();
+}
+static void fc_dmr_start(uint32_t generation)
+{
+    if (generation!=fc_gen || fc_rf_lock || fc.state!=FC_FOUND) return;
+    fc_dmr_state=FC_DMR_REJECT;
+    if (!fc_session || !fc_auto_listen || !fc.best_hz || sm.view.ch.rx_hz!=fc.best_hz) return;
+    fc_dmr_probe(fc.best_hz);
+    /* F59: key 2 on a found frequency opens the continuous DMR FIND (BACK ends it). */
+    fc_dmr_continuous=fc_dmr_mode && fc_dmr_state==FC_DMR_SEARCH;
+}
+static void fc_dmr_manual_start(uint32_t hz)
+{
+    dlog("F29 manual lock=%u session=%u", (unsigned)fc_rf_lock, (unsigned)fc_session);
+    if (fc_rf_lock || fc_session) return;
+    ++fc_gen;
+    memset(&fc,0,sizeof fc);
+    fc_auto_listen=false;
+    fc_dmr_state=FC_DMR_REJECT;
+    fc_dmr_meta_rx=0;
+    fc_dmr_lab_tg_rx=0;
+    /* F33/F54/F55: permit transition from any clear DMR memory; the probe frequency entered
+     * in DMR FIND may differ from the memory. All other origins retain the original F29
+     * eligibility checks.
+     * F56: the memory may be receiving (RS_RX) or have the hear all latch; MONITOR held,
+     * TX, scan and the rest are still refused by fc_safe. */
+    if (!sm.view.vfo && sm.view.ch.mode==RADIO_MODE_DMR) {
+        dlog("F56 origin hz=%u ch=%u",(unsigned)hz,(unsigned)sm.view.ch.rx_hz);
+        dlog("F56 priv=%u kill=%u hear=%u run=%u state=%u safe=%u ptt=%u",
+             (unsigned)sm.view.dmr.privacy,(unsigned)sm.view.dmr.killed,
+             (unsigned)sm.view.dmr.hear_all,(unsigned)sm.dmr_running,(unsigned)sm.view.state,
+             (unsigned)fc_safe(true),(unsigned)fc_ptt_inhibit);
+    }
+    if (!sm.view.vfo && sm.view.ch.mode==RADIO_MODE_DMR &&
+        fc_comm_hz(hz) && sm.view.ch.rx_hz!=0u &&
+        !sm.view.dmr.privacy && !sm.view.dmr.killed &&
+        sm.dmr_running && (sm.view.state==RS_IDLE || sm.view.state==RS_RX) &&
+        fc_safe(true) && !fc_ptt_inhibit) {
+        radio_sm_fc_capture(&sm,&fc_origin);
+        fc_dmr_lab_hz=sm.view.ch.rx_hz;
+        fc_dmr_lab_origin=true;
+        fc_restore_fault=false;
+        if (!fc_prepare(2)) {
+            dlog("F33 lab prepare failed");
+            (void)fc_dmr_lab_return();
+            return;
+        }
+        dlog("F33 lab prepared");
+    }
+    fc_dmr_probe(hz);
+    /* F58: manual DMR FIND keeps listening until BACK. */
+    fc_dmr_continuous=fc_dmr_mode && fc_dmr_state==FC_DMR_SEARCH;
+    /* A rejected probe may have returned before taking RF ownership. */
+    if (fc_dmr_lab_origin && !fc_rf_lock) (void)fc_dmr_lab_return();
+}
+static void fc_dmr_service(void)
+{
+    bool seen;
+    uint8_t meta;
+    uint32_t tg;
+    taskENTER_CRITICAL();
+    seen=fc_dmr_seen;
+    meta=fc_dmr_meta_rx;
+    tg=fc_dmr_lab_tg_rx;
+    taskEXIT_CRITICAL();
+    if (fc_dmr_continuous) {
+        /* F58: manual DMR FIND has no time limit; BACK (fc_cancel + fc_restore) ends it. */
+        if (tg!=fc_dmr_tg_logged) {
+            fc_dmr_tg_logged=tg;
+            dlog("F58 dst=%u ts=%u flags=%u",(unsigned)(tg&0x00FFFFFFu),
+                 (unsigned)((tg>>FC_DMR_TS_SHIFT)&3u),(unsigned)(tg>>30));
+            dlog("F58 lc n=%u fid=%u flco=%u hdr ok=%u bad=%u",(unsigned)fc_dmr_lc_n,
+                 (unsigned)fc_dmr_lc_fid,(unsigned)fc_dmr_lc_flco,
+                 (unsigned)fc_dmr_hdr_ok,(unsigned)fc_dmr_hdr_bad);
+        }
+        return;
+    }
+    if (seen && (meta&0x80u) && (fc_dmr_lab_origin ? tg!=0 : (meta&0x30u)!=0)) fc_dmr_state=FC_DMR_FOUND;
+    else if (hal_millis()-fc_started_ms>=15000u)
+        fc_dmr_state=seen?FC_DMR_FOUND:FC_DMR_TIMEOUT;
+    else return;
+    dlog("F29 search ended state=%u", (unsigned)fc_dmr_state);
+    dlog("F57 lc n=%u fid=%u flco=%u tg=%u",(unsigned)fc_dmr_lc_n,(unsigned)fc_dmr_lc_fid,
+         (unsigned)fc_dmr_lc_flco,(unsigned)(tg&0x00FFFFFFu));
+    fc_restore();
+}
+#endif
+
+#if CONFIG_SUBTONE
+/* P128 experimental: each candidate is reset, allowed to settle, and sampled three times.
+ * RF ownership is the same as the frequency sweep; every exit goes through fc_restore. */
+static void css_finish(uint8_t state)
+{
+    dlog("B7C22 finish state=%u idx=%u ms=%u",(unsigned)state,(unsigned)css.index,(unsigned)(hal_millis()-fc_started_ms));
+    css.state=state;
+    if (state!=FC_CTCSS_MATCH) css.tone=0;
+    fc_restore();
+}
+static void css_start(uint32_t generation)
+{
+    if (generation!=fc_gen || fc_rf_lock || fc.state!=FC_FOUND) return;
+    css=(fc_ctcss_view_t){.state=FC_CTCSS_REJECT};
+#if CONFIG_DMR
+    fc_dmr_state=FC_DMR_IDLE;
+#endif
+    if (!fc_session || !fc_auto_listen || !fc_allowed(true) || fc_ptt_inhibit ||
+        !fc.best_hz || sm.view.ch.rx_hz!=fc.best_hz ||
+        sm.view.ch.rx_tone.type!=TONE_NONE) return;
+    fc_rf_lock=true;
+    fc_restore_fault=false;
+    board.radio->audio(false);
+    css.state=FC_CTCSS_WAIT;
+    css_dual=false; css_probe=false; css_fast=true;
+#if CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+    css_pcm_attempted=true; /* B7C22: isolate hardware timing; no PCM acquisition. */
+#endif
+    css_phase=0; css_good=0; css_bad=0;
+    fc_started_ms=hal_millis();
+    if (!dm32_fc_ctcss_set(0)) { css_finish(FC_CTCSS_REJECT); return; }
+    css_due=hal_millis()+25u;
+}
+static void css_service(void)
+{
+    uint32_t now=hal_millis();
+    if (now-fc_started_ms>=120000u) { css_finish(FC_CTCSS_LOST); return; }
+    if ((uint32_t)(now-css_due)>=0x80000000u) return;
+    radio_status_t st;
+    board.radio->status(&st);
+    bool signal=st.rssi_dbm >= -100 && st.noise <= 63;
+    if (!signal) {
+#if CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+        if (css_pcm_active) { css_pcm_stop(); css_pcm_attempted=false; dlog("B7C3 PCM interrupted"); }
+#endif
+        if (css.state!=FC_CTCSS_WAIT && !dm32_fc_ctcss_set(0)) {
+            css_finish(FC_CTCSS_REJECT); return;
+        }
+        css.state=FC_CTCSS_WAIT;
+        css_phase=0; css_good=0; css_bad=0;
+        css_due=now+25u;
+        return;
+    }
+    if (css.state==FC_CTCSS_WAIT) {
+        if (++css_bad<3u) { css_due=now+25u; return; }
+        css_bad=0; css.state=FC_CTCSS_SCAN;
+    }
+#if CONFIG_APRS_AFSK && CONFIG_APRS_RX && CONFIG_DMR
+    if (!css_pcm_attempted && css_phase==0 && css.index==0) (void)css_pcm_begin(now);
+    if (css_pcm_active) {
+        if (css_pcm_service(now)) { css_due=now+5u; return; }
+        /* The diagnostic never accepts a tone; resume the proven single detector. */
+        css_due=hal_millis()+25u;
+        return;
+    }
+#endif
+    if (css_phase==0) {
+        bool ok=css_fast ? dm32_fc_ctcss_update(tones_ctcss[css.index]) : css_dual ? dm32_fc_ctcss_pair(tones_ctcss[css.index], tones_ctcss[css.index+1u]) :
+                           dm32_fc_ctcss_set(tones_ctcss[css.index]);
+        if (!ok) { css_finish(FC_CTCSS_REJECT); return; }
+        css_phase=1; css_good=0; css_due=hal_millis()+(css_fast ? 100u : 200u);
+        return;
+    }
+    if (css_fast) {
+        if (st.tone_ok) {
+            dlog("B7C22 candidate=%u ms=%u",(unsigned)tones_ctcss[css.index],(unsigned)(now-fc_started_ms));
+            css_fast=false; css_probe=true;
+        } else if (++css.index>=TONES_CTCSS_COUNT) {
+            dlog("B7C22 fallback: no candidate");
+            css_fast=false; css.index=0;
+        } else {
+            css_phase=0; css_good=0; css_due=hal_millis()+5u;
+            return;
+        }
+    } else if (css_dual) {
+        uint8_t bits=dm32_fc_ctcss_pair_status();
+        if (bits==1u || bits==2u) {
+            /* Independent single-tone confirmation; if a pair is misleading,
+             * the entire proven B7A scan remains available. */
+            css.index+=(bits==2u);
+            css_dual=false;
+            css_probe=true;
+        } else {
+            css.index+=2u;
+            if (css.index>=TONES_CTCSS_COUNT || bits==3u) {
+                css_dual=false; css.index=0;
+            }
+        }
+    } else {
+        if (st.tone_ok) {
+            if (++css_good>=3u) { css.tone=tones_ctcss[css.index]; css_finish(FC_CTCSS_MATCH); return; }
+            css_due=hal_millis()+25u; return;
+        }
+        if (css_probe) { dlog("B7C22 fallback: confirm failed"); css_probe=false; css.index=0; }
+        else if (++css.index>=TONES_CTCSS_COUNT) { css_finish(FC_CTCSS_EMPTY); return; }
+    }
+    if (!dm32_fc_ctcss_set(0)) { css_finish(FC_CTCSS_REJECT); return; }
+    css_phase=0; css_good=0; css_due=hal_millis()+25u;
+}
+#endif
+
 static void fc_begin(unsigned mode, uint32_t custom_lo, uint32_t custom_hi)
 {
     if (fc_rf_lock || (mode==1 && fc_session)) return;
     ++fc_gen;
+#if CONFIG_DMR
+    fc_dmr_state=FC_DMR_IDLE;
+#endif
+#if CONFIG_SUBTONE
+    css=(fc_ctcss_view_t){0};
+#endif
     if (mode==5 && (!fc_comm_hz(custom_lo) || !fc_comm_hz(custom_hi) || custom_hi<custom_lo ||
         (custom_lo<200000000u)!=(custom_hi<200000000u) || custom_lo%12500u || custom_hi%12500u)) {
         memset(&fc,0,sizeof fc); fc.state=7; return;
@@ -327,10 +940,14 @@ static void fc_begin(unsigned mode, uint32_t custom_lo, uint32_t custom_hi)
     else if (mode==4) { lo=400000000u; hi=480000000u; }
     else if (mode==5) { lo=custom_lo; hi=custom_hi; }
     if (!fc_start(&fc,lo,hi,12500u)) { fc.state=FC_ERROR; return; }
+    fc_diag_reset();
+    dlog("FC7 start lo=%u hi=%u mode=%u",(unsigned)lo,(unsigned)hi,mode);
     fc.loop=mode!=1;
     if (mode==1) fc.phase=2; /* preserve verified DebugLink bench sweep */
     if (mode==4) fc_priority_uhf(&fc);
-    if (mode==5) fc.priority=2;
+    /* F59: VHF stops at the first signal (refine + confirm) like CUSTOM, instead of one
+     * 38 MHz pass that only reports the strongest carrier at the end. */
+    if (mode==3 || mode==5) fc.priority=2;
     fc_timeout_ms=8000u; /* UI sweep: inactivity watchdog, refreshed per sample */
     fc_restore_fault=false;
     fc_started_ms=hal_millis();
@@ -342,6 +959,12 @@ static void fc_next(uint32_t generation)
 {
     if (fc_rf_lock || generation!=fc_gen || fc.state!=FC_FOUND) return;
     ++fc_gen;
+#if CONFIG_DMR
+    fc_dmr_state=FC_DMR_IDLE;
+#endif
+#if CONFIG_SUBTONE
+    css=(fc_ctcss_view_t){0};
+#endif
     if (!fc_allowed(fc_auto_listen) || fc_ptt_inhibit || sm.view.ch.rx_hz!=fc_origin_hz || !fc_continue(&fc)) {
         fc.state=7; fc.best_hz=0; return;
     }
@@ -355,6 +978,10 @@ static void fc_next(uint32_t generation)
 static void fc_dir(uint32_t generation, bool up)
 {
     if (generation!=fc_gen || !fc_auto_listen || fc_restore_fault) return;
+#if CONFIG_SUBTONE
+    if ((css.state==FC_CTCSS_SCAN || css.state==FC_CTCSS_WAIT)) return;
+    css=(fc_ctcss_view_t){0};
+#endif
     if (fc_rf_lock) {
         if (fc_direction(&fc,up?1:-1)) {
             fc_started_ms=hal_millis();
@@ -375,6 +1002,12 @@ static void fc_service(void)
         || aprs_rf_pending()
 #endif
        ) { fc_cancel(&fc); fc_restore(); return; }
+#if CONFIG_DMR
+    if (fc_dmr_mode) { fc_dmr_service(); return; }
+#endif
+#if CONFIG_SUBTONE
+    if ((css.state==FC_CTCSS_SCAN || css.state==FC_CTCSS_WAIT)) { css_service(); return; }
+#endif
     if (fc.state==FC_PAUSED) {
         if (hal_millis()-fc_started_ms >= 300000u) { fc_cancel(&fc); fc_restore(); }
         return;
@@ -385,7 +1018,11 @@ static void fc_service(void)
     if (fc_ready(&fc,hal_micros())) {
         radio_status_t st;
         board.radio->status(&st);
-        if (fc_sample(&fc,hal_micros(),st.rssi_dbm,st.noise) && fc.loop) fc_started_ms=hal_millis();
+        const uint32_t sampled_hz=fc.hz;
+        if (fc_sample(&fc,hal_micros(),st.rssi_dbm,st.noise)) {
+            if (fc.loop) fc_started_ms=hal_millis();
+            fc_diag_sample(sampled_hz,st.rssi_dbm,st.noise);
+        }
     }
     if (fc.state==FC_TUNE) {
         static const subtone_t none={TONE_NONE,0};
@@ -454,6 +1091,18 @@ static void publish(void)
 	shared_view = sm.view;
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
 	fc_shared=fc; fc_shared_gen=fc_gen; fc_shared_locked=fc_rf_lock;
+#if CONFIG_SUBTONE
+    css_shared=css;
+#endif
+#if CONFIG_DMR
+    fc_dmr_shared=fc_dmr_state;
+    fc_dmr_meta_shared=fc_dmr_meta_rx;
+    {
+        const uint8_t hok=fc_dmr_hdr_ok, hbad=fc_dmr_hdr_bad;
+        const uint32_t ras=hok?1u:(hbad>=3u && fc_dmr_seen)?2u:0u;
+        fc_dmr_lab_tg_shared=(fc_dmr_lab_tg_rx & ~(3u<<FC_DMR_RAS_SHIFT)) | (ras<<FC_DMR_RAS_SHIFT);
+    }
+#endif
 #endif
 #if CONFIG_SATELLITE_TLE
 	shared_satellite_view.tracking = sm.satellite_view;
@@ -590,7 +1239,26 @@ static void radio_task(void *arg)
                     continue;
                 }
 #endif
+#if CONFIG_DMR
+                if (fc_dmr_mode && req.type!=RREQ_HK6B_FC && req.type!=RREQ_WAKE && req.type!=RREQ_POWER_OFF) {
+                    /* No regular requests (including PTT/data TX) enter the stack while probing. */
+                    if (req.type==RREQ_PTT) {
+                        fc_ptt_inhibit=req.arg!=0;
+                        fc_cancel(&fc); fc_restore();
+                    }
+                    continue;
+                }
+#endif
                 if (req.type == RREQ_HK6B_FC) {
+#if CONFIG_DMR
+                    if (fc_dmr_mode && req.arg!=0 && req.arg!=10) continue;
+                    if (req.arg==13) { fc_dmr_start(req.arg2); continue; }
+                    if (req.arg==14) { fc_dmr_manual_start(req.arg2); continue; }
+#endif
+#if CONFIG_SUBTONE
+                    if (req.arg==12) { css_start(req.arg2); continue; }
+                    if ((css.state==FC_CTCSS_SCAN || css.state==FC_CTCSS_WAIT) && req.arg!=0 && req.arg!=10) continue;
+#endif
                     if (req.arg==5) {
                         if (!fc_rf_lock && fc.state==FC_FOUND && req.arg2==fc_gen &&
                             fc.best_hz && fc_allowed(false) && !fc_ptt_inhibit && sm.view.ch.rx_hz==fc_origin_hz) {
@@ -614,6 +1282,9 @@ static void radio_task(void *arg)
                             bool ok=true;
                             if (fc_session && req.arg==10) ok=!fc_ptt_inhibit && radio_sm_fc_return(&sm,&fc_origin,hal_millis());
                             fc_session=false; fc.state=ok?FC_IDLE:FC_ERROR; fc.best_hz=0; ++fc_gen;
+#if CONFIG_SUBTONE
+                            css=(fc_ctcss_view_t){0};
+#endif
                         }
                     }
                     else if (req.arg<0) fc_begin(5,(uint32_t)(-(int64_t)req.arg),req.arg2);

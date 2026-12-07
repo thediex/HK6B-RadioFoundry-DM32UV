@@ -11,6 +11,7 @@
 #include "platform.h"
 #include "hal_time.h"
 #include "rf/fd6818/fd6818.h"
+#include "rf/subaudio/subaudio.h"
 #include "modem/hrc7000/hrc7000.h"
 #include "fm_rx_audio.h"
 #include "hrc_afsk.h"
@@ -416,6 +417,48 @@ static void css_words(bool ctcss)
 		fd6818_write(&fd, FD_REG_CSS_B, ctcss ? 0x1890u : 0x9890u);
 	}
 }
+
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_SUBTONE
+/* P128: radio task only; no synthesizer retune or TX configuration. */
+bool dm32_fc_ctcss_set(uint16_t hz_x10)
+{
+    if (!radio_hk6b_fc_locked() || mode != RADIO_MODE_FM || !have_rx ||
+        transmitting || asleep || aprs_listen || fd6818_am_on(&fd) || rf_unlocked)
+        return false;
+    if (hz_x10 && (hz_x10 < 600u || hz_x10 > 2600u)) return false;
+    fd6818_set_rx_tone(&fd, hz_x10 ? FD6818_TONE_CTCSS : FD6818_TONE_NONE, hz_x10);
+    css_words(hz_x10 != 0u);
+    rx_tone = (subtone_t){ hz_x10 ? TONE_CTCSS : TONE_NONE, hz_x10 };
+    return true;
+}
+/* B7C22: update only the primary RX comparator after full initialization.
+ * A disabled detector (including after signal loss) always uses full setup. */
+bool dm32_fc_ctcss_update(uint16_t hz_x10)
+{
+    if (!radio_hk6b_fc_locked() || mode != RADIO_MODE_FM || !have_rx ||
+        transmitting || asleep || aprs_listen || fd6818_am_on(&fd) || rf_unlocked)
+        return false;
+    if (hz_x10 < 600u || hz_x10 > 2600u) return false;
+    if (rx_tone.type != TONE_CTCSS) return dm32_fc_ctcss_set(hz_x10);
+    fd6818_write(&fd, FD6818_REG_CTCSS_FREQ, subaudio_ctcss_word(hz_x10, true));
+    rx_tone = (subtone_t){ TONE_CTCSS, hz_x10 };
+    return true;
+}
+/* B7B experimental: second comparator is receive-only, never used for TX. */
+bool dm32_fc_ctcss_pair(uint16_t a, uint16_t b)
+{
+    if (b < 600u || b > 2600u || !a || !dm32_fc_ctcss_set(a)) return false;
+    fd6818_write(&fd, FD6818_REG_CTCSS_FREQ, (uint16_t)(0x2000u | subaudio_ctcss_word(b, true)));
+    return true;
+}
+uint8_t dm32_fc_ctcss_pair_status(void)
+{
+    if (!radio_hk6b_fc_locked() || mode != RADIO_MODE_FM || !have_rx ||
+        transmitting || asleep || aprs_listen || fd6818_am_on(&fd) || rf_unlocked) return 0;
+    return (uint8_t)(fd6818_read(&fd, 0x60u) & 3u);
+}
+
+#endif
 
 static void set_mode(radio_mode_t m)
 {

@@ -870,7 +870,7 @@ static size_t handle(uint8_t cmd, const uint8_t *req, uint16_t len, uint8_t *out
 {
 	#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
     if (radio_hk6b_fc_locked() && cmd!=DL_CMD_HK6B_FC && cmd!=DL_CMD_PING &&
-        cmd!=DL_CMD_VERSION && cmd!=DL_CMD_GET_DIAG && cmd!=DL_CMD_GET_VIEW)
+        cmd!=DL_CMD_VERSION && cmd!=DL_CMD_GET_DIAG && cmd!=DL_CMD_GET_VIEW && cmd!=DL_CMD_GET_LOG)
         return status_only(out,DL_ST_BUSY);
 #endif
 	switch (cmd) {

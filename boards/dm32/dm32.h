@@ -44,6 +44,11 @@ void dm32_lcdbus_unlock(void);
 
 #include "config.h"
 #include "modem/hrc7000/hrc7000.h"
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_SUBTONE
+bool dm32_fc_ctcss_set(uint16_t hz_x10);
+bool dm32_fc_ctcss_pair(uint16_t a, uint16_t b);
+uint8_t dm32_fc_ctcss_pair_status(void);
+#endif
 
 // DMR PCM to the speaker instead of the FM path (radio_dm32.c; the hal_audio_t speaker_pcm hook of hrc_audio_pcm)
 void dm32_speaker_pcm(bool on);

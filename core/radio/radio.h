@@ -598,6 +598,22 @@ bool radio_hk6b_fc_dir(uint32_t generation, bool up);
 bool radio_hk6b_fc_pause(uint32_t generation);
 bool radio_hk6b_fc_exit(uint32_t generation, bool keep);
 bool radio_hk6b_fc_locked(void);
+#if CONFIG_DMR
+enum { FC_DMR_IDLE, FC_DMR_SEARCH, FC_DMR_FOUND, FC_DMR_TIMEOUT, FC_DMR_REJECT };
+bool radio_hk6b_fc_dmr(uint32_t generation);
+bool radio_hk6b_fc_dmr_manual(uint32_t hz);
+uint8_t radio_hk6b_fc_dmr_view(uint32_t generation);
+/* bit 7: CC valid; bits 5:4: known slot (0 unknown); bits 3:0: CC. */
+uint8_t radio_hk6b_fc_dmr_meta(uint32_t generation);
+uint32_t radio_hk6b_fc_dmr_lab_tg(uint32_t generation);
+#endif
+#if CONFIG_SUBTONE
+enum { FC_CTCSS_IDLE, FC_CTCSS_SCAN, FC_CTCSS_MATCH, FC_CTCSS_EMPTY,
+       FC_CTCSS_CANCEL, FC_CTCSS_LOST, FC_CTCSS_REJECT, FC_CTCSS_WAIT };
+typedef struct { uint8_t state, index; uint16_t tone; } fc_ctcss_view_t;
+bool radio_hk6b_fc_ctcss(uint32_t generation);
+fc_ctcss_view_t radio_hk6b_fc_ctcss_view(uint32_t generation);
+#endif
 #if CONFIG_BCAST_FM && CONFIG_VFO_FM
 bool radio_hk6b_fm_session(uint32_t hz); // zero exits
 #endif

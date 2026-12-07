@@ -2412,6 +2412,10 @@ static const ui_scr_def_t message_text_screen = {
 #define CHLIST_NUM(raw)	((uint16_t)((raw) + 1u - CHLIST_NEW))
 #if CONFIG_CHANNEL_EDIT
 static bool ced_from_current;		// the next push of the channel opens a copy of what the radio uses now
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_DMR
+/* F59: DMR FIND -> save channel: the identified frequency and DMR parameters for the next New from current */
+static struct { bool valid; uint8_t cc, ts; uint16_t contact; uint32_t hz; } hk6b_ced_dmr;
+#endif
 #endif
 #if CONFIG_ZONE_EDIT
 static uint16_t ced_copy_of;		// the next push of the channel opens a copy of this one (Copy here, ui.md 2.2)
@@ -2855,6 +2859,32 @@ static void ced_from_view(void)
 	strcpy(ced_ch.name, name);
 	ced_rx_band(&ced_ch);
 }
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_DMR
+/* F59: a plain DMR channel on the DMR FIND frequency with its color code, slot and talk target */
+static void hk6b_ced_dmr_apply(void)
+{
+	static const subtone_t none = { TONE_NONE, 0 };
+	channel_t *c = &ced_ch;
+	c->rx_hz = c->tx_hz = hk6b_ced_dmr.hz;
+	c->mode = RADIO_MODE_DMR;
+	c->bw = RADIO_BW_12K5;
+	c->rx_tone = c->tx_tone = none;
+	c->rx_only = false;
+	c->color_code = hk6b_ced_dmr.cc;
+	c->timeslot = hk6b_ced_dmr.ts ? hk6b_ced_dmr.ts : 1u;
+	c->contact = hk6b_ced_dmr.contact;
+	c->listen_list = 0;
+	c->dmo = false;
+	c->roam = false;
+	c->kind = 0;
+	c->system = 0xFF;
+	c->sfr_flag1 = c->sfr_a = c->sfr_b = 0;
+	sbuf_t b;
+	sb_init(&b, c->name, sizeof c->name);
+	sb_freq(&b, c->rx_hz);
+	ced_rx_band(c);
+}
+#endif
 #endif
 
 // ced_air for ch: a stored channel's block, read at number (before a copy's rename: the tag is the source's name's); a
@@ -2955,6 +2985,10 @@ static void chinfo_enter(void)
 	ced_edit = CE_NONE;
 	ced_new = ced_from_current;
 	ced_from_current = false;
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_DMR
+	const bool hk6b_pre = hk6b_ced_dmr.valid;
+	hk6b_ced_dmr.valid = false;
+#endif
 #if CONFIG_ZONE_EDIT
 	// Copy here: the channel in use with its temporary changes, as New from current; another one as stored
 	uint16_t src = ced_copy_of;
@@ -2984,6 +3018,12 @@ static void chinfo_enter(void)
 		ced_src = cv->vfo ? 0 : cv->channel_number;
 		ced_from_view();
 		ced_air_read(ced_src, &cv->ch);
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK && CONFIG_DMR
+		if (hk6b_pre) {
+			hk6b_ced_dmr_apply();
+			ced_src = 0;	/* a new plain DMR channel: nothing carried from the origin */
+		}
+#endif
 		ced_orig = ced_ch;
 #if CONFIG_DMR_PRIVACY
         ced_bp_load(ced_src);
@@ -6460,9 +6500,23 @@ static uint32_t fc_ui_gen;
 static bool fc_ui_owned, fc_ui_cancel;
 static uint8_t fc_ui_mode, fc_edit, fc_digits;
 static uint32_t fc_custom_lo, fc_custom_hi;
+#if CONFIG_DMR
+static uint32_t fc_dmr_manual_hz;
+/* F59: DMR FIND opened with key 2 from a found frequency: BACK returns to that result */
+static bool fc_dmr_from_found;
+static uint8_t fc_ui_prev_mode;
+#define FC_UI_MODES 5
+#else
+#define FC_UI_MODES 4
+#endif
 static void fc_ui_enter(void)
 {
-    if (!fc_ui_cancel) { fc_ui_owned=false; fc_edit=0; fc_digits=0; }
+    if (!fc_ui_cancel) {
+        fc_ui_owned=false; fc_edit=0; fc_digits=0;
+#if CONFIG_DMR
+        if (fc_dmr_from_found) { fc_dmr_from_found=false; fc_ui_mode=fc_ui_prev_mode; }
+#endif
+    }
 }
 void ui_hk6b_fc_tick(bool visible)
 {
@@ -6521,6 +6575,92 @@ static void fc_edit_draw(const font_t *font,int y,uint32_t hz,bool active)
         gfx_text(font,dx,y,ch,ui_col.focus_fg);
     }
 }
+#if CONFIG_DMR
+/* F59 DMR FIND screen: a tile with a small label and a large value */
+static void fc_dmr_tile(int x,int y,int w,int h,const char *label,const char *value,color_t vc,const font_t *vf)
+{
+    const ui_layout_t *L=&ui_layout;
+    gfx_round_fill(x,y,w,h,ui_col.hint_bg);
+    gfx_hline(x+1,y,w-2,vc);
+    gfx_hline(x+1,y+1,w-2,vc);
+    gfx_text(L->tiny,x+(w-gfx_text_width(L->tiny,label))/2,y+4,label,ui_col.dim);
+    if (gfx_text_width(vf,value)>w-4) vf=L->medium;
+    if (gfx_text_width(vf,value)>w-4) vf=L->small;
+    gfx_text(vf,x+(w-gfx_text_width(vf,value))/2,y+h-vf->h-4,value,vc);
+}
+static void fc_dmr_screen(int top,int room,uint32_t gen)
+{
+    const ui_layout_t *L=&ui_layout;
+    const int w=gfx_width(), x0=4, cw=w-8;
+    char buf[24];
+    const uint8_t ds=gen==fc_ui_gen?radio_hk6b_fc_dmr_view(gen):FC_DMR_SEARCH;
+    const uint8_t meta=radio_hk6b_fc_dmr_meta(fc_ui_gen);
+    /* F55/F58: bits 0-23 destination, 24-25 RAS, 28-29 TS, 30 privacy flag, 31 private call */
+    const uint32_t tg=radio_hk6b_fc_dmr_lab_tg(fc_ui_gen);
+    const uint32_t dst=tg&0x00FFFFFFu;
+    const bool priv=(tg&0x80000000u)!=0, enc=(tg&0x40000000u)!=0;
+    const unsigned ras=(unsigned)((tg>>24)&3u);
+    unsigned ts=(unsigned)((tg>>28)&3u);
+    if (!ts) ts=(unsigned)((meta>>4)&3u);
+    const bool listening=ds==FC_DMR_SEARCH, detected=ds==FC_DMR_FOUND || (listening && (meta&0x80u));
+    const char *msg; color_t bc;
+    if (detected) { msg=dst?"DMR ACTIVE":"DMR DETECTED"; bc=ui_col.rx; }
+    else if (listening) { msg="SEARCHING..."; bc=ui_col.focus; }
+    else if (ds==FC_DMR_TIMEOUT) { msg="NO DMR SYNC"; bc=ui_col.warn; }
+    else if (ds==FC_DMR_REJECT) { msg="DMR UNAVAILABLE"; bc=ui_col.tx; }
+    else if (ds==FC_DMR_IDLE) { msg="STARTING"; bc=ui_col.focus; }
+    else { msg="CANCELLED"; bc=ui_col.dim; }
+
+    /* Fonts: the largest that fit the room, frequency first to give way */
+    const font_t *ff=L->large, *tf=L->large;
+    const int bh=L->medium->h+10, th2=L->tiny->h+L->medium->h+12;
+    int need=bh+6+ff->h+L->tiny->h+6+(L->tiny->h+tf->h+12)+6+th2;
+    if (need>room) { ff=L->medium; need-=L->large->h-L->medium->h; }
+    if (need>room) { tf=L->medium; need-=L->large->h-L->medium->h; }
+    int y=top+2;
+
+    /* Status banner */
+    gfx_round_fill(x0,y,cw,bh,bc);
+    gfx_text(L->medium,x0+(cw-gfx_text_width(L->medium,msg))/2,y+5,msg,ui_col.bg);
+    y+=bh+6;
+
+    /* Frequency */
+    fc_ui_freq(buf,sizeof buf,fc_dmr_manual_hz);
+    if (gfx_text_width(ff,buf)>cw) ff=L->medium;
+    fc_ui_center(ff,y,buf,ui_col.fg);
+    y+=ff->h;
+    fc_ui_center(L->tiny,y,"MHz   DMR RX ONLY",ui_col.dim);
+    y+=L->tiny->h+6;
+
+    /* Talkgroup / private ID */
+    {
+        const int th=L->tiny->h+tf->h+12;
+        sbuf_t sb; sb_init(&sb,buf,sizeof buf);
+        if (dst) sb_u32(&sb,dst,1); else sb_str(&sb,detected && listening?"WAIT":"--");
+        fc_dmr_tile(x0,y,cw,th,priv?"PRIVATE CALL  ID":"TALKGROUP",buf,
+                    dst?(priv?ui_col.priv:ui_col.rx):ui_col.dim,tf);
+        if (enc) gfx_pill(L->tiny,x0+6,y+4,L->tiny->h,"ENC",ui_col.bg,ui_col.warn);
+        y+=th+6;
+    }
+
+    /* CC / TS / RAS */
+    {
+        const int gap=4, tw=(cw-2*gap)/3;
+        char v[8]; sbuf_t sb;
+        sb_init(&sb,v,sizeof v);
+        if (meta&0x80u) sb_u32(&sb,meta&15u,1); else sb_str(&sb,"--");
+        fc_dmr_tile(x0,y,tw,th2,"COLOR",v,(meta&0x80u)?ui_col.focus:ui_col.dim,L->medium);
+        sb_init(&sb,v,sizeof v);
+        if (ts==1u || ts==2u) sb_u32(&sb,ts,1); else sb_str(&sb,"--");
+        fc_dmr_tile(x0+tw+gap,y,tw,th2,"SLOT",v,(ts==1u || ts==2u)?ui_col.focus:ui_col.dim,L->medium);
+        fc_dmr_tile(x0+2*(tw+gap),y,cw-2*(tw+gap),th2,"RAS",ras==1u?"NO":ras==2u?"LIKELY":"--",
+                    ras==1u?ui_col.rx:ras==2u?ui_col.warn:ui_col.dim,L->medium);
+        y+=th2;
+    }
+    if (detected && y+6+L->tiny->h<=L->hint_y) fc_ui_center(L->tiny,y+6,"OK: SAVE AS CHANNEL",ui_col.focus);
+    ui_draw_bottom(&ui_st,(meta&0x80u)?"OK: save  BACK: exit":"BACK: exit");
+}
+#endif
 static void fc_ui_draw(void)
 {
     const ui_layout_t *L=&ui_layout; const radio_view_t *v=ui_view();
@@ -6529,9 +6669,29 @@ static void fc_ui_draw(void)
     int w=gfx_width(), top, room;
     gfx_clear(ui_col.bg); top=ui_draw_top(v,&ui_st,"Tools","Frequency Copy");
     room=L->hint_y-top;
+#if CONFIG_DMR
+    if (fc_ui_owned && fc_ui_mode==4 && !fc_ui_cancel) { fc_dmr_screen(top,room,gen); return; }
+#endif
     if (!fc_ui_owned) {
-        static const char *const labels[]={"LOCAL","VHF","UHF","CUSTOM"};
-        static const char *const detail[]={"VFO +/- 500 kHz","136 - 174 MHz","430 MHz first","Set start / end"};
+        static const char *const labels[]={"LOCAL","VHF","UHF","CUSTOM"
+#if CONFIG_DMR
+            ,"DMR FIND"
+#endif
+        };
+        static const char *const detail[]={"VFO +/- 500 kHz","136 - 174 MHz","430 MHz first","Set start / end"
+#if CONFIG_DMR
+            ,"Manual frequency"
+#endif
+        };
+#if CONFIG_DMR
+        if (fc_edit==3) {
+            fc_ui_center(L->medium,top+4,"DMR FIND",ui_col.focus);
+            fc_edit_draw(L->large,top+room*30/100,fc_dmr_manual_hz,true);
+            fc_ui_center(L->small,top+room*60/100,"ENTER MHz",ui_col.dim);
+            fc_ui_center(L->tiny,top+room*78/100,"BACK delete  Hold BACK: exit",ui_col.dim);
+            ui_draw_bottom(&ui_st,"0-9 edit  OK search"); return;
+        }
+#endif
         if (fc_edit) {
             fc_ui_center(L->medium,top+4,"CUSTOM RANGE",ui_col.focus);
             fc_ui_center(L->small,top+room*25/100,"START MHz",fc_edit==1?ui_col.focus:ui_col.dim);
@@ -6541,8 +6701,8 @@ static void fc_ui_draw(void)
             fc_ui_center(L->tiny,top+room*82/100,"P1/P2 cursor  Hold BACK: return",ui_col.dim);
             ui_draw_bottom(&ui_st,"0-9 edit  OK next  BACK delete"); return;
         }
-        int h=room/4;
-        for (unsigned i=0;i<4;++i) {
+        int h=room/FC_UI_MODES;
+        for (unsigned i=0;i<FC_UI_MODES;++i) {
             int y=top+i*h; bool sel=i==fc_ui_mode;
             if(sel) gfx_round_fill(4,y+1,w-8,h-2,ui_col.focus);
             else gfx_rect(4,y+1,w-8,h-2,ui_col.line);
@@ -6551,6 +6711,51 @@ static void fc_ui_draw(void)
         }
         ui_draw_bottom(&ui_st,"Up/Down  OK select  Back"); return;
     }
+#if CONFIG_DMR
+    uint8_t digital=radio_hk6b_fc_dmr_view(gen);
+    if (!fc_ui_cancel && gen==fc_ui_gen && f.state==FC_FOUND && digital!=FC_DMR_IDLE) {
+        const bool search=digital==FC_DMR_SEARCH;
+        const char *msg=search?"DMR FIND: SEARCH":digital==FC_DMR_FOUND?"DMR FOUND":
+            digital==FC_DMR_TIMEOUT?"NO DMR SYNC":"DMR UNAVAILABLE";
+        fc_ui_center(L->medium,top+3,msg,digital==FC_DMR_FOUND?ui_col.rx:ui_col.focus);
+        fc_ui_freq(buf,sizeof buf,f.best_hz);
+        fc_ui_center(L->medium,top+room*22/100,buf,ui_col.fg);
+        fc_ui_center(L->small,top+room*45/100,search?"RX ONLY":digital==FC_DMR_REJECT?"NOT AVAILABLE":"FM RESTORED",ui_col.dim);
+        if (digital==FC_DMR_FOUND) {
+            uint8_t meta=radio_hk6b_fc_dmr_meta(gen);
+            sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_str(&sb,"CC: ");
+            if (meta&0x80u) sb_u32(&sb,meta&15u,1); else sb_str(&sb,"--");
+            fc_ui_center(L->small,top+room*60/100,buf,ui_col.fg);
+        }
+        if (!search) fc_ui_center(L->tiny,top+room*80/100,"1: ANALOG  2: RETRY",ui_col.dim);
+        ui_draw_bottom(&ui_st,search?"BACK: cancel":"BACK: return"); return;
+    }
+#endif
+#if CONFIG_SUBTONE
+    fc_ctcss_view_t css=radio_hk6b_fc_ctcss_view(gen);
+    if (!fc_ui_cancel && gen==fc_ui_gen && f.state==FC_FOUND && css.state!=FC_CTCSS_IDLE &&
+        (lock || (v->vfo && v->ch.rx_hz==f.best_hz))) {
+        const bool waiting=css.state==FC_CTCSS_WAIT;
+        const bool scan=css.state==FC_CTCSS_SCAN || waiting;
+        const char *msg=waiting?"WAITING SIGNAL":scan?"CTCSS SEARCH":css.state==FC_CTCSS_MATCH?"CTCSS MATCH":
+            css.state==FC_CTCSS_EMPTY?"NO CTCSS FOUND":css.state==FC_CTCSS_LOST?"SCAN TIMEOUT":
+            css.state==FC_CTCSS_CANCEL?"CANCELLED":"NOT AVAILABLE";
+        fc_ui_center(L->medium,top+3,msg,ui_col.focus);
+        fc_ui_freq(buf,sizeof buf,f.best_hz);
+        fc_ui_center(L->medium,top+room*22/100,buf,ui_col.fg);
+        if (scan || css.state==FC_CTCSS_MATCH) {
+            unsigned t=scan?tones_ctcss[css.index<TONES_CTCSS_COUNT?css.index:0]:css.tone;
+            sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_u32(&sb,t/10u,1); sb_str(&sb,".");
+            sb_u32(&sb,t%10u,1); sb_str(&sb," Hz");
+            fc_ui_center(L->large,top+room*45/100,buf,ui_col.rx);
+        }
+        if (scan) {
+            sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_u32(&sb,css.index+1u,1); sb_str(&sb," / 50");
+            fc_ui_center(L->small,top+room*72/100,buf,ui_col.dim);
+        } else fc_ui_center(L->tiny,top+room*72/100,"1: RETRY  OK: FREQ ONLY",ui_col.dim);
+        ui_draw_bottom(&ui_st,scan?"BACK: cancel":"BACK: return  2: digital"); return;
+    }
+#endif
     bool found=gen==fc_ui_gen && !lock && f.state==FC_FOUND;
     bool pending=gen+1u==fc_ui_gen;
     const char *state=fc_ui_cancel?"RETURNING":pending?"STARTING":lock?(f.state==FC_PAUSED?"PAUSED":f.dir<0?"SCANNING <":"SCANNING >"):found?"SIGNAL FOUND":f.state==FC_EMPTY?"NO SIGNAL":f.state==FC_CANCELLED?"CANCELLED":"NOT AVAILABLE";
@@ -6565,8 +6770,17 @@ static void fc_ui_draw(void)
         sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_str(&sb,"RX  "); sb_i32(&sb,r); sb_str(&sb," dBm");
         fc_ui_center(L->small,y,buf,ui_col.rx);
         int lit=(r+130)*16/130; if(lit<0)lit=0;if(lit>16)lit=16;
-        for(int i=0;i<16;++i) gfx_fill(8+i*span/16,y+L->small->h+4,span/16-1,gh/2,i<lit?ui_col.rx:ui_col.line);
-        fc_ui_center(L->small,top+room*80/100,"OK: SAVE CHANNEL",ui_col.focus);
+        int by=y+L->small->h+4;
+        int sy=L->hint_y-L->tiny->h-L->small->h-4;
+        int bh=gh/2;
+        if (!fc_ui_cancel && sy>by+2) {
+            if (bh>sy-by-2) bh=sy-by-2;
+            fc_ui_center(L->tiny,sy,"1 ANALOG / 2 DIGITAL",ui_col.focus);
+            fc_ui_center(L->small,sy+L->tiny->h+2,"OK: SAVE CHANNEL",ui_col.focus);
+        } else {
+            fc_ui_center(L->small,top+room*80/100,"OK: SAVE CHANNEL",ui_col.focus);
+        }
+        for(int i=0;i<16;++i) gfx_fill(8+i*span/16,by,span/16-1,bh,i<lit?ui_col.rx:ui_col.line);
     } else {
         gfx_rect(7,y-1,span+2,gh+2,ui_col.line);
         for(int i=0;i<16;++i) {int h=f.bins[i]*gh/130; if(h)gfx_fill(8+i*span/16,y+gh-h,span/16-1,h,ui_col.focus);}
@@ -6581,10 +6795,62 @@ static void fc_ui_draw(void)
     if(lock && !pending) fc_ui_center(L->small,top+room*80/100,f.state==FC_PAUSED?"OK: RESUME":"OK: PAUSE",ui_col.focus);
     ui_draw_bottom(&ui_st,found?"P1/P2 search  Hold OK: VFO":lock?"P1 < P2 >  BACK cancel":"OK: retry  BACK: ranges");
 }
+#if CONFIG_DMR && CONFIG_CHANNEL_EDIT
+/* F59: the stored contact for a heard talkgroup / private ID; a new one ("TG 15000") in the first free slot
+ * when there is none. 0: no contact (the channel is saved without a talk target) */
+#if CONFIG_CONTACT_EDIT
+static bool fc_contact_free_fn(uint16_t index, const contact_t *c, void *ctx)
+{
+    if (c==NULL) { *(uint16_t *)ctx=index; return false; }
+    return true;
+}
+#endif
+static uint16_t fc_dmr_contact(uint32_t id, bool private_call)
+{
+    if (!id) return 0;
+    uint16_t idx=codeplug_contact_find_index(id,!private_call,NULL);
+    if (idx) return idx;
+#if CONFIG_CONTACT_EDIT
+    uint16_t free_idx=0;
+    (void)codeplug_contacts_each(fc_contact_free_fn,&free_idx);
+    if (!free_idx) return 0;
+    contact_t c;
+    memset(&c,0,sizeof c);
+    sbuf_t b; sb_init(&b,c.name,sizeof c.name);
+    sb_str(&b,private_call?"ID ":"TG "); sb_u32(&b,id,1);
+    c.id=id; c.type=private_call?CONTACT_PRIVATE:CONTACT_GROUP; c.timeslot=0;
+    if (ui_svc_write_contact(free_idx,&c)) return free_idx;
+#endif
+    return 0;
+}
+/* F59: OK on DMR FIND: a new channel in the editor with the frequency, color code, slot and talk target */
+static void fc_dmr_save(void)
+{
+    const uint8_t meta=radio_hk6b_fc_dmr_meta(fc_ui_gen);
+    const uint32_t tg=radio_hk6b_fc_dmr_lab_tg(fc_ui_gen);
+    if (!(meta&0x80u)) { ui_toast("No DMR data yet"); return; }
+    uint16_t num=codeplug_free_channel();
+    if (!num) { ui_toast("No free channel"); return; }
+    unsigned ts=(unsigned)((tg>>28)&3u);
+    if (!ts) ts=(unsigned)((meta>>4)&3u);
+    hk6b_ced_dmr.hz=fc_dmr_manual_hz;
+    hk6b_ced_dmr.cc=(uint8_t)(meta&15u);
+    hk6b_ced_dmr.ts=(uint8_t)((ts==1u || ts==2u)?ts:0u);
+    hk6b_ced_dmr.contact=fc_dmr_contact(tg&0x00FFFFFFu,(tg&0x80000000u)!=0);
+    if ((tg&0x00FFFFFFu) && !hk6b_ced_dmr.contact) ui_toast("Contact not created");
+    hk6b_ced_dmr.valid=true;
+    if (fc_dmr_from_found) { fc_dmr_from_found=false; fc_ui_mode=fc_ui_prev_mode; }
+    ced_from_current=true; ui_push(SCR_CHANNEL,num);
+    fc_ui_cancel=true; ui_hk6b_fc_tick(false);
+}
+#endif
 static bool fc_ui_key(const input_event_t *ev)
 {
     if(ev->gesture==GESTURE_LONG && ev->action==ACT_BACK) {
         if (fc_edit) { if(fc_edit==2) {fc_edit=1;fc_digits=0;} else fc_edit=0; ui_dirty(); return true; }
+#if CONFIG_DMR
+        if (fc_ui_owned && fc_dmr_from_found) { fc_dmr_from_found=false; fc_ui_mode=fc_ui_prev_mode; }
+#endif
         if(fc_ui_owned) {fc_ui_cancel=true;ui_hk6b_fc_tick(false);return true;}
         ui_pop(); return true;
     }
@@ -6594,6 +6860,26 @@ static bool fc_ui_key(const input_event_t *ev)
     int dir=ev->action==ACT_NAV_LEFT||ev->action==ACT_NAV_DOWN||ev->action==ACT_HOME_KEY_1?-1:
         ev->action==ACT_NAV_RIGHT||ev->action==ACT_NAV_UP||ev->action==ACT_HOME_KEY_2?1:0;
     if (!fc_ui_owned) {
+#if CONFIG_DMR
+        if (fc_edit==3) {
+            /* F59: BACK deletes the last digit, Hold BACK exits (as CUSTOM) */
+            if (ev->action==ACT_BACK) {if(fc_digits) --fc_digits;fc_edit_digit(&fc_dmr_manual_hz,fc_digits>6?6:fc_digits,0);ui_dirty();return true;}
+            if (ev->action==ACT_SELECT && ev->gesture==GESTURE_PRESS) {
+                uint32_t hz=fc_dmr_manual_hz;
+                if (!((hz>=136000000u && hz<=174000000u)||(hz>=400000000u && hz<=480000000u))) {ui_toast("Invalid band");return true;}
+                if (!lock && !fc_ui_cancel && radio_hk6b_fc_dmr_manual(hz)) {
+                    fc_ui_gen=gen+1; fc_ui_owned=true; fc_edit=0;
+                } else ui_toast("Radio busy");
+                ui_dirty();return true;
+            }
+            if (dir) {fc_digits=(uint8_t)((fc_digits+7+dir)%7);ui_dirty();return true;}
+            if (ev->action>=ACT_DIGIT_0 && ev->action<=ACT_DIGIT_9) {
+                fc_edit_digit(&fc_dmr_manual_hz,fc_digits>6?6:fc_digits,(unsigned)(ev->action-ACT_DIGIT_0));
+                if (fc_digits<7) { ++fc_digits; } ui_dirty(); return true;
+            }
+            return true;
+        }
+#endif
         if(fc_edit) {
             uint32_t *n=fc_edit==1?&fc_custom_lo:&fc_custom_hi;
             if(ev->action==ACT_BACK) {if(fc_digits) --fc_digits;fc_edit_digit(n,fc_digits,0);ui_dirty();return true;}
@@ -6616,10 +6902,13 @@ static bool fc_ui_key(const input_event_t *ev)
             return true;
         }
         int menu_dir=ev->action==ACT_NAV_UP?-1:ev->action==ACT_NAV_DOWN?1:dir;
-        if(menu_dir) {fc_ui_mode=(uint8_t)((fc_ui_mode+4+menu_dir)%4);ui_dirty();return true;}
+        if(menu_dir) {fc_ui_mode=(uint8_t)((fc_ui_mode+FC_UI_MODES+menu_dir)%FC_UI_MODES);ui_dirty();return true;}
         if(ev->action==ACT_SELECT) {
             if(ev->gesture!=GESTURE_PRESS) return true;
             if(lock || fc_ui_cancel) {ui_toast("Radio busy");return true;}
+            #if CONFIG_DMR
+            if(fc_ui_mode==4) {fc_edit=3;fc_digits=0;fc_dmr_manual_hz=430362500u;ui_dirty();return true;}
+#endif
             if(fc_ui_mode==3) {fc_edit=1;fc_digits=0;fc_custom_lo=430000000u;fc_custom_hi=431000000u;}
             else if(radio_hk6b_fc_range(fc_ui_mode+2u)) {fc_ui_gen=gen+1;fc_ui_owned=true;}
             else ui_toast("Radio busy");
@@ -6629,6 +6918,59 @@ static bool fc_ui_key(const input_event_t *ev)
     }
     bool found=gen==fc_ui_gen && !lock && f.state==FC_FOUND;
     if(fc_ui_cancel) return true;
+#if CONFIG_DMR
+    if (fc_ui_mode==4) {
+        if (ev->action==ACT_BACK) {
+            if (fc_dmr_from_found) {
+                /* F59: stop identifying, back to the frequency Frequency Copy found */
+                fc_dmr_from_found=false; fc_ui_mode=fc_ui_prev_mode;
+                if (!radio_hk6b_fc_request(false)) ui_toast("Radio busy");
+            } else {fc_ui_cancel=true;ui_hk6b_fc_tick(false);}
+            ui_dirty();
+        } else if (ev->action==ACT_SELECT && ev->gesture==GESTURE_PRESS) {
+#if CONFIG_CHANNEL_EDIT
+            fc_dmr_save();
+#else
+            ui_toast("Channel edit unavailable");
+#endif
+            ui_dirty();
+        }
+        return true;
+    }
+    if (gen==fc_ui_gen && radio_hk6b_fc_dmr_view(gen)==FC_DMR_SEARCH && ev->action!=ACT_BACK) return true;
+#endif
+#if CONFIG_SUBTONE
+    if (gen==fc_ui_gen && ev->action!=ACT_BACK) {
+        uint8_t cs=radio_hk6b_fc_ctcss_view(gen).state;
+        if (cs==FC_CTCSS_SCAN || cs==FC_CTCSS_WAIT) return true;
+    }
+#endif
+    if(found && ev->gesture==GESTURE_PRESS) {
+        if(ev->action==ACT_DIGIT_0+1) {
+#if CONFIG_SUBTONE
+            if(!radio_hk6b_fc_ctcss(gen)) ui_toast("Radio busy");
+            ui_dirty();
+#else
+            ui_toast("Analog unavailable");
+#endif
+            return true;
+        }
+        if(ev->action==ACT_DIGIT_0+2) {
+#if CONFIG_DMR
+            if(!radio_hk6b_fc_dmr(gen)) ui_toast("Radio busy");
+            else {
+                /* F59: the found frequency goes to DMR FIND (continuous identification) */
+                fc_dmr_manual_hz=f.best_hz;
+                if (!fc_dmr_from_found) fc_ui_prev_mode=fc_ui_mode;
+                fc_ui_mode=4; fc_dmr_from_found=true;
+            }
+            ui_dirty();
+#else
+            ui_toast("Digital unavailable");
+#endif
+            return true;
+        }
+    }
     if(dir && gen==fc_ui_gen && (lock||found)) {if(!radio_hk6b_fc_dir(gen,dir>0))ui_toast("Radio busy");ui_dirty();return true;}
     if(ev->action==ACT_BACK) {
         fc_ui_cancel=true;ui_hk6b_fc_tick(false);ui_dirty();return true;
