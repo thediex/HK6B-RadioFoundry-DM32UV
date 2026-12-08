@@ -129,6 +129,7 @@ static bool send(const radio_req_t *req, TickType_t wait)
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
 /* Experimental bench sweep: no VFO/channel edits. Only the radio task owns RF. */
 static fc_t fc, fc_shared;
+static fc_dig_t fc_dig;   /* P129: band floor and TDMA peak hold */
 static uint32_t fc_gen, fc_shared_gen, fc_started_ms, fc_timeout_ms, fc_origin_hz;
 static volatile bool fc_rf_lock;
 static radio_fc_origin_t fc_origin;
@@ -228,6 +229,10 @@ static bool fc_dmr_mode;
 /* F33/F54/F55: temporary origin for an unprotected DMR memory; probe on any frequency. */
 static bool fc_dmr_lab_origin;
 static uint32_t fc_dmr_lab_hz;  /* origin memory RX frequency, checked on return */
+/* P129-F04: DMR FIND hands the identified channel to the normal call stack so it is heard (temporary VFO in DMR) */
+static bool fc_dmr_listening;
+static uint32_t fc_dmr_hz, fc_dmr_cc_ms, fc_dmr_heard_ms;
+static uint8_t fc_dmr_origin_cc;
 static volatile bool fc_dmr_accept, fc_dmr_seen;
 static void fc_dmr_event(const dmr_event_t *ev, void *ctx)
 {
@@ -277,7 +282,8 @@ uint8_t radio_hk6b_fc_dmr_meta(uint32_t generation)
     uint8_t v=0;
     if (view_lock != NULL) {
         xSemaphoreTake(view_lock,portMAX_DELAY);
-        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH)) v=fc_dmr_meta_shared;
+        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH ||
+            fc_dmr_shared==FC_DMR_LISTEN)) v=fc_dmr_meta_shared;
         xSemaphoreGive(view_lock);
     }
     return v;
@@ -287,7 +293,8 @@ uint32_t radio_hk6b_fc_dmr_lab_tg(uint32_t generation)
     uint32_t v=0;
     if (view_lock != NULL) {
         xSemaphoreTake(view_lock,portMAX_DELAY);
-        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH)) v=fc_dmr_lab_tg_shared;
+        if (generation==fc_shared_gen && (fc_dmr_shared==FC_DMR_FOUND || fc_dmr_shared==FC_DMR_SEARCH ||
+            fc_dmr_shared==FC_DMR_LISTEN)) v=fc_dmr_lab_tg_shared;
         xSemaphoreGive(view_lock);
     }
     return v;
@@ -355,6 +362,13 @@ bool radio_hk6b_fc_custom(uint32_t lo, uint32_t hi)
     if (lo<136000000u || lo>480000000u || hi<lo || hi>480000000u || lo%12500u || hi%12500u) return false;
     radio_req_t req={.type=RREQ_HK6B_FC,.arg=-(int32_t)lo,.arg2=hi};
     return requests != NULL && send(&req,0);
+}
+/* P129-F03: coarse step 12.5 / 6.25 / 2.5 kHz (keys 4 / 5 / 6 while sweeping) */
+bool radio_hk6b_fc_step(uint32_t generation, uint32_t step_hz)
+{
+    int32_t a=step_hz==12500u?15:step_hz==6250u?16:step_hz==2500u?17:0;
+    radio_req_t req={.type=RREQ_HK6B_FC,.arg=a,.arg2=generation};
+    return a && requests != NULL && send(&req,0);
 }
 bool radio_hk6b_fc_dir(uint32_t generation, bool up)
 {
@@ -476,8 +490,10 @@ static bool fc_prepare(unsigned mode)
     if (!fc_safe(true) || fc_ptt_inhibit) return false;
     if (fc_allowed(true)) return true;
     uint32_t hz=sm.view.ch.rx_hz;
+    /* P129-F05: VHF prepares on 140 MHz. 136.000 MHz is inside the air band (108-137 MHz), where the VFO receives
+     * in AM and the sweep was refused whenever the radio was not already on an FM VFO (a memory channel, DMR, ...) */
     if (!fc_comm_hz(hz) || mode==3 || mode==4)
-        hz=mode==3?136000000u:430000000u;
+        hz=mode==3?140000000u:430000000u;
     radio_req_t set={.type=RREQ_VFO_SET,.arg=(int32_t)hz};
     radio_sm_request(&sm,&set,hal_millis());
     if (!sm.view.vfo || sm.view.ch.rx_hz!=hz || sm.view.bcast || sm.view.am) return false;
@@ -701,6 +717,7 @@ static void fc_dmr_probe(uint32_t hz)
     fc_dmr_lc_n=0; fc_dmr_lc_fid=0; fc_dmr_lc_flco=0;
     fc_dmr_hdr_ok=0; fc_dmr_hdr_bad=0; fc_dmr_tg_logged=0;
     taskEXIT_CRITICAL();
+    fc_dmr_hz=hz; fc_dmr_cc_ms=0;
     /* F59: the proven passive RX configuration for every origin (VFO FM included). */
     if (!board.dmr->start(&lab_cfg,fc_dmr_event,NULL)) {
         dlog("F29 reject start"); fc_restore(); return;
@@ -762,6 +779,72 @@ static void fc_dmr_manual_start(uint32_t hz)
     /* A rejected probe may have returned before taking RF ownership. */
     if (fc_dmr_lab_origin && !fc_rf_lock) (void)fc_dmr_lab_return();
 }
+/* P129-F04: the identified channel on the VFO, in DMR, with its color code, slot and hear all latched: the normal
+ * call stack plays it (encrypted calls are not played). The origin (channel or VFO) comes back on exit as before;
+ * the VFO color code, which the origin record does not hold, is put back here. */
+static void fc_dmr_listen_start(uint8_t meta, uint32_t tg)
+{
+    const uint8_t cc=(uint8_t)(meta&15u);
+    uint8_t ts=(uint8_t)((meta>>4)&3u);
+    const uint8_t lts=(uint8_t)((tg>>FC_DMR_TS_SHIFT)&3u);
+    if (lts==1u || lts==2u) ts=lts;
+    if (ts!=2u) ts=1u;      /* simplex (MS sync) carries no slot: TS1 */
+    const uint32_t hz=fc_dmr_hz;
+    fc_dmr_continuous=false;
+    fc_restore();           /* stops the passive monitor; a DMR memory origin is back on its channel */
+    if (fc_rf_lock || fc_restore_fault) return;
+    if (!fc_session) { radio_sm_fc_capture(&sm,&fc_origin); fc_session=true; }
+    fc_dmr_origin_cc=sm.vfo_ch.color_code;
+    const uint32_t now=hal_millis();
+    radio_req_t r;
+    if (!sm.view.vfo || sm.view.ch.rx_hz!=hz) { r=(radio_req_t){.type=RREQ_VFO_SET,.arg=(int32_t)hz}; radio_sm_request(&sm,&r,now); }
+    r=(radio_req_t){.type=RREQ_VFO_TX,.arg=0}; radio_sm_request(&sm,&r,now);
+    r=(radio_req_t){.type=RREQ_MODE,.arg=RADIO_MODE_DMR}; radio_sm_request(&sm,&r,now);
+    r=(radio_req_t){.type=RREQ_DMR_CC,.arg=cc}; radio_sm_request(&sm,&r,now);
+    r=(radio_req_t){.type=RREQ_DMR_TS,.arg=ts}; radio_sm_request(&sm,&r,now);
+    r=(radio_req_t){.type=RREQ_DMR_HEAR_ALL,.arg=1}; radio_sm_request(&sm,&r,now);
+    const bool ok=sm.view.vfo && sm.view.ch.rx_hz==hz && sm.view.ch.mode==RADIO_MODE_DMR &&
+                  sm.view.ch.color_code==cc && sm.view.ch.timeslot==ts;
+    dlog("F04 listen hz=%u cc=%u ts=%u ok=%u",(unsigned)hz,(unsigned)cc,(unsigned)ts,(unsigned)ok);
+    fc_dmr_listening=true;  /* also on failure: the exit puts the VFO back */
+    fc_dmr_heard_ms=dmr_call_view()->last_heard_ms;
+    fc_dmr_state=ok?FC_DMR_LISTEN:FC_DMR_REJECT;
+}
+/* fm: back to FM on the found frequency (BACK to the Frequency Copy result); else the origin return follows */
+static void fc_dmr_unlisten(bool fm)
+{
+    if (!fc_dmr_listening) return;
+    fc_dmr_listening=false;
+    const uint32_t now=hal_millis();
+    radio_req_t r={.type=RREQ_DMR_HEAR_ALL,.arg=0};
+    radio_sm_request(&sm,&r,now);
+    if (sm.view.vfo && sm.view.ch.mode==RADIO_MODE_DMR) {
+        r=(radio_req_t){.type=RREQ_DMR_CC,.arg=fc_dmr_origin_cc}; radio_sm_request(&sm,&r,now);
+    }
+    if (fm) { r=(radio_req_t){.type=RREQ_MODE,.arg=RADIO_MODE_FM}; radio_sm_request(&sm,&r,now); }
+    fc_dmr_state=FC_DMR_IDLE;
+    dlog("F04 listen end fm=%u mode=%u",(unsigned)fm,(unsigned)sm.view.ch.mode);
+}
+/* While listening: the talkgroup / ID, slot and color code of the latest call heard (dmr_call), as DMR FIND shows */
+static void fc_dmr_listen_service(void)
+{
+    if (fc_dmr_state!=FC_DMR_LISTEN) return;
+    if (sm.view.ch.mode!=RADIO_MODE_DMR || !sm.view.vfo || sm.view.ch.rx_hz!=fc_dmr_hz) {
+        fc_dmr_listening=false; fc_dmr_state=FC_DMR_IDLE; return;   /* changed elsewhere */
+    }
+    const dmr_call_view_t *cv=dmr_call_view();
+    if (!cv->last_heard_ms || cv->last_heard_ms==fc_dmr_heard_ms) return;
+    fc_dmr_heard_ms=cv->last_heard_ms;
+    const dmr_caller_t *l=&cv->last_heard;
+    const uint32_t ts=(cv->rx_ts==1u || cv->rx_ts==2u)?cv->rx_ts:0u;
+    uint32_t tg=(l->dst&0x00FFFFFFu) | (ts<<FC_DMR_TS_SHIFT);
+    if (!l->group) tg|=0x80000000u;
+    if (l->encrypted) tg|=0x40000000u;
+    taskENTER_CRITICAL();
+    if (tg&0x00FFFFFFu) fc_dmr_lab_tg_rx=tg;
+    if (cv->rx_cc<=15u) fc_dmr_meta_rx=(uint8_t)(0x80u | ((ts?ts:(fc_dmr_meta_rx>>4)&3u)<<4) | cv->rx_cc);
+    taskEXIT_CRITICAL();
+}
 static void fc_dmr_service(void)
 {
     bool seen;
@@ -781,6 +864,12 @@ static void fc_dmr_service(void)
             dlog("F58 lc n=%u fid=%u flco=%u hdr ok=%u bad=%u",(unsigned)fc_dmr_lc_n,
                  (unsigned)fc_dmr_lc_fid,(unsigned)fc_dmr_lc_flco,
                  (unsigned)fc_dmr_hdr_ok,(unsigned)fc_dmr_hdr_bad);
+        }
+        /* P129-F04: CC, slot and talkgroup known: listen at once. CC alone (simplex has no slot, an encrypted
+         * call may hide its talkgroup): listen after 2 s */
+        if (seen && (meta&0x80u)) {
+            if (!fc_dmr_cc_ms) fc_dmr_cc_ms=hal_millis()|1u;
+            if (((meta&0x30u) && (tg&0x00FFFFFFu)) || hal_millis()-fc_dmr_cc_ms>=2000u) fc_dmr_listen_start(meta,tg);
         }
         return;
     }
@@ -804,6 +893,12 @@ static void css_finish(uint8_t state)
     css.state=state;
     if (state!=FC_CTCSS_MATCH) css.tone=0;
     fc_restore();
+    /* P129-F04: the tone found goes on the VFO (RX and TX), so the squelch opens only for that station */
+    if (state==FC_CTCSS_MATCH && !fc_rf_lock && !fc_restore_fault && sm.view.vfo && sm.view.ch.rx_hz==fc.best_hz) {
+        radio_req_t t={.type=RREQ_TONE,.arg=radio_tone_arg(RADIO_TONE_BOTH,(subtone_t){TONE_CTCSS,css.tone})};
+        radio_sm_request(&sm,&t,hal_millis());
+        dlog("F04 tone=%u set=%u",(unsigned)css.tone,(unsigned)(sm.view.ch.rx_tone.type==TONE_CTCSS));
+    }
 }
 static void css_start(uint32_t generation)
 {
@@ -812,6 +907,12 @@ static void css_start(uint32_t generation)
 #if CONFIG_DMR
     fc_dmr_state=FC_DMR_IDLE;
 #endif
+    /* P129-F04: a retry measures again without the tone a previous match put on the VFO */
+    if (fc_session && fc_auto_listen && sm.view.vfo && sm.view.ch.rx_hz==fc.best_hz &&
+        sm.view.ch.rx_tone.type!=TONE_NONE) {
+        radio_req_t t={.type=RREQ_TONE,.arg=(int32_t)((uint32_t)RADIO_TONE_BOTH<<24)};
+        radio_sm_request(&sm,&t,hal_millis());
+    }
     if (!fc_session || !fc_auto_listen || !fc_allowed(true) || fc_ptt_inhibit ||
         !fc.best_hz || sm.view.ch.rx_hz!=fc.best_hz ||
         sm.view.ch.rx_tone.type!=TONE_NONE) return;
@@ -939,9 +1040,11 @@ static void fc_begin(unsigned mode, uint32_t custom_lo, uint32_t custom_hi)
     } else if (mode==3) { lo=136000000u; hi=174000000u; }
     else if (mode==4) { lo=400000000u; hi=480000000u; }
     else if (mode==5) { lo=custom_lo; hi=custom_hi; }
-    if (!fc_start(&fc,lo,hi,12500u)) { fc.state=FC_ERROR; return; }
+    /* P129-F04: every sweep starts at 2.5 kHz; 4 / 5 / 6 change it for this search only */
+    if (!fc_start(&fc,lo,hi,mode==1?12500u:2500u)) { fc.state=FC_ERROR; return; }
     fc_diag_reset();
-    dlog("FC7 start lo=%u hi=%u mode=%u",(unsigned)lo,(unsigned)hi,mode);
+    fc_dig_reset(&fc_dig);
+    dlog("FC7 start lo=%u hi=%u mode=%u step=%u",(unsigned)lo,(unsigned)hi,mode,(unsigned)fc.step);
     fc.loop=mode!=1;
     if (mode==1) fc.phase=2; /* preserve verified DebugLink bench sweep */
     if (mode==4) fc_priority_uhf(&fc);
@@ -1019,9 +1122,20 @@ static void fc_service(void)
         radio_status_t st;
         board.radio->status(&st);
         const uint32_t sampled_hz=fc.hz;
-        if (fc_sample(&fc,hal_micros(),st.rssi_dbm,st.noise)) {
-            if (fc.loop) fc_started_ms=hal_millis();
-            fc_diag_sample(sampled_hz,st.rssi_dbm,st.noise);
+        int16_t rssi=st.rssi_dbm;
+        uint8_t noise=st.noise;
+        /* P129: past the coarse pass, wait for the peak of FC_PEAK_READS reads (one TDMA frame) */
+        if (!fc_dig_read(&fc_dig,&fc,&rssi,&noise)) fc.due=hal_micros()+15000u;
+        else {
+            const bool dig=fc_dig_candidate(&fc_dig,rssi);
+            const uint8_t phase=fc.phase;
+            if (phase==0) fc_dig_floor(&fc_dig,rssi,dig || fc_analog_good(rssi,noise));
+            if (fc_sample_ex(&fc,hal_micros(),rssi,noise,dig)) {
+                if (fc.loop) fc_started_ms=hal_millis();
+                fc_diag_sample(sampled_hz,rssi,noise);
+                /* P129-F02: a digital find skips the 250 Hz pass and confirms on the 12.5 kHz raster */
+                if (phase==1) (void)fc_skip_fine(&fc);
+            }
         }
     }
     if (fc.state==FC_TUNE) {
@@ -1278,6 +1392,13 @@ static void radio_task(void *arg)
                     }
                     else if ((req.arg==10 || req.arg==11) && req.arg2==fc_gen) {
                         if (fc_rf_lock) { fc_cancel(&fc); fc_restore(); }
+#if CONFIG_DMR
+                        /* P129-F04: 10 returns to the origin (hear all off, VFO color code back); 11 keeps the VFO as is */
+                        if (fc_dmr_listening) {
+                            if (req.arg==11) { fc_dmr_listening=false; fc_dmr_state=FC_DMR_IDLE; }
+                            else fc_dmr_unlisten(false);
+                        }
+#endif
                         if (!fc_rf_lock && !fc_restore_fault) {
                             bool ok=true;
                             if (fc_session && req.arg==10) ok=!fc_ptt_inhibit && radio_sm_fc_return(&sm,&fc_origin,hal_millis());
@@ -1287,9 +1408,18 @@ static void radio_task(void *arg)
 #endif
                         }
                     }
+                    else if (req.arg>=15 && req.arg<=17) {
+                        const uint32_t step=req.arg==15?12500u:req.arg==16?6250u:2500u;
+                        if (fc_rf_lock && req.arg2==fc_gen && fc_set_coarse(&fc,step)) {
+                            fc_started_ms=hal_millis(); dlog("P129 step=%u",(unsigned)step);
+                        }
+                    }
                     else if (req.arg<0) fc_begin(5,(uint32_t)(-(int64_t)req.arg),req.arg2);
                     else if (req.arg>=1 && req.arg<=4) fc_begin((unsigned)req.arg,0,0);
                     else if (req.arg==0 && fc_rf_lock) { fc_cancel(&fc); fc_restore(); }
+#if CONFIG_DMR
+                    else if (req.arg==0 && fc_dmr_listening) fc_dmr_unlisten(true);
+#endif
                     continue;
                 }
                 if (req.type == RREQ_PTT && fc_ptt_inhibit) {
@@ -1354,6 +1484,9 @@ static void radio_task(void *arg)
             next_poll=xTaskGetTickCount()+period;
             continue;
         }
+#if CONFIG_DMR
+        if (fc_dmr_listening) fc_dmr_listen_service();
+#endif
 #endif
 		TickType_t now = xTaskGetTickCount();
 		if (woken || (int32_t)(now - next_tick) >= 0) {

@@ -2609,7 +2609,9 @@ static uint16_t ced_bp_key, ced_bp_key_orig;
 static bool ced_bp_key_dirty;
 static void ced_bp_load(uint16_t channel)
 {
-    ced_bp_slot = ui_svc_hk6b_bp_slot_get(channel);
+    /* P129-F05: a new channel from the VFO (channel 0, also Frequency Copy / DMR FIND) has no BP map entry: Global.
+     * ui_svc_hk6b_bp_slot_get(0) answers 254 (invalid map) and the DMR save was refused ("Couldn't save now") */
+    ced_bp_slot = channel ? ui_svc_hk6b_bp_slot_get(channel) : 0u;
     ced_bp_slot_orig = ced_bp_slot;
     ced_bp_key = ced_bp_slot >= 1u && ced_bp_slot <= 4u ?
         ui_svc_hk6b_bp_key_get(ced_bp_slot) : 0u;
@@ -6602,9 +6604,12 @@ static void fc_dmr_screen(int top,int room,uint32_t gen)
     const unsigned ras=(unsigned)((tg>>24)&3u);
     unsigned ts=(unsigned)((tg>>28)&3u);
     if (!ts) ts=(unsigned)((meta>>4)&3u);
-    const bool listening=ds==FC_DMR_SEARCH, detected=ds==FC_DMR_FOUND || (listening && (meta&0x80u));
+    /* P129-F04: live = identified and playing through the normal DMR stack */
+    const bool live=ds==FC_DMR_LISTEN;
+    const bool listening=ds==FC_DMR_SEARCH, detected=ds==FC_DMR_FOUND || live || (listening && (meta&0x80u));
     const char *msg; color_t bc;
-    if (detected) { msg=dst?"DMR ACTIVE":"DMR DETECTED"; bc=ui_col.rx; }
+    if (live) { msg="DMR LISTENING"; bc=ui_col.rx; }
+    else if (detected) { msg=dst?"DMR ACTIVE":"DMR DETECTED"; bc=ui_col.rx; }
     else if (listening) { msg="SEARCHING..."; bc=ui_col.focus; }
     else if (ds==FC_DMR_TIMEOUT) { msg="NO DMR SYNC"; bc=ui_col.warn; }
     else if (ds==FC_DMR_REJECT) { msg="DMR UNAVAILABLE"; bc=ui_col.tx; }
@@ -6629,14 +6634,14 @@ static void fc_dmr_screen(int top,int room,uint32_t gen)
     if (gfx_text_width(ff,buf)>cw) ff=L->medium;
     fc_ui_center(ff,y,buf,ui_col.fg);
     y+=ff->h;
-    fc_ui_center(L->tiny,y,"MHz   DMR RX ONLY",ui_col.dim);
+    fc_ui_center(L->tiny,y,live?"MHz   AUDIO ON  HEAR ALL":"MHz   DMR RX ONLY",live?ui_col.rx:ui_col.dim);
     y+=L->tiny->h+6;
 
     /* Talkgroup / private ID */
     {
         const int th=L->tiny->h+tf->h+12;
         sbuf_t sb; sb_init(&sb,buf,sizeof buf);
-        if (dst) sb_u32(&sb,dst,1); else sb_str(&sb,detected && listening?"WAIT":"--");
+        if (dst) sb_u32(&sb,dst,1); else sb_str(&sb,detected && (listening || live)?"WAIT":"--");
         fc_dmr_tile(x0,y,cw,th,priv?"PRIVATE CALL  ID":"TALKGROUP",buf,
                     dst?(priv?ui_col.priv:ui_col.rx):ui_col.dim,tf);
         if (enc) gfx_pill(L->tiny,x0+6,y+4,L->tiny->h,"ENC",ui_col.bg,ui_col.warn);
@@ -6752,6 +6757,10 @@ static void fc_ui_draw(void)
         if (scan) {
             sbuf_t sb; sb_init(&sb,buf,sizeof buf); sb_u32(&sb,css.index+1u,1); sb_str(&sb," / 50");
             fc_ui_center(L->small,top+room*72/100,buf,ui_col.dim);
+        } else if (css.state==FC_CTCSS_MATCH && v->ch.rx_tone.type==TONE_CTCSS) {
+            /* P129-F04: the tone is on the VFO (no noise); OK saves the channel with it */
+            fc_ui_center(L->small,top+room*66/100,"TONE ON",ui_col.rx);
+            fc_ui_center(L->tiny,top+room*80/100,"1: RETRY  OK: SAVE WITH TONE",ui_col.dim);
         } else fc_ui_center(L->tiny,top+room*72/100,"1: RETRY  OK: FREQ ONLY",ui_col.dim);
         ui_draw_bottom(&ui_st,scan?"BACK: cancel":"BACK: return  2: digital"); return;
     }
@@ -6763,7 +6772,25 @@ static void fc_ui_draw(void)
     fc_ui_freq(buf,sizeof buf,found?f.best_hz:f.hz);
     const font_t *big=gfx_text_width(L->large,buf)<=w-8?L->large:L->medium;
     fc_ui_center(big,top+room*20/100,buf,ui_col.fg);
-    fc_ui_center(L->tiny,top+room*20/100+big->h,"MHz / FM",ui_col.dim);
+    /* P129: a carrier found with a high FM noise reading is most likely digital (key 2 identifies it) */
+    const bool maybe_digital=found && f.best_noise>63u;
+    if (lock && !found && !pending) {
+        /* P129-F03: coarse step on screen, keys 4 / 5 / 6 change it while sweeping */
+        const uint32_t c=f.coarse?f.coarse:12500u;
+        fc_ui_center(L->small,top+room*20/100+big->h,c==6250u?"STEP 6.25k   4 5 6":c==2500u?"STEP 2.5k   4 5 6":"STEP 12.5k   4 5 6",ui_col.focus);
+    } else if (found) {
+        /* P129-F03: the signal type as a large coloured label (DIGITAL: FM noise reading over 63) */
+        const char *lt=maybe_digital?"DIGITAL":"ANALOG";
+        const color_t lc=maybe_digital?ui_col.focus:ui_col.rx;
+        const font_t *lf=L->medium;
+        const int lb=top+room*20/100+big->h+2;
+        int lh=lf->h+6;
+        if (lb+lh>top+room*48/100-1) { lf=L->small; lh=lf->h+4; }
+        const int lw=gfx_text_width(lf,lt)+28;
+        gfx_round_fill((w-lw)/2,lb,lw,lh,lc);
+        gfx_text(lf,(w-gfx_text_width(lf,lt))/2,lb+(lh-lf->h)/2,lt,ui_col.bg);
+    } else
+    fc_ui_center(L->tiny,top+room*20/100+big->h,maybe_digital?"MHz / DIGITAL?":"MHz / FM",maybe_digital?ui_col.focus:ui_col.dim);
     int y=top+room*48/100, gh=room*25/100, span=w-16;
     if(found) {
         int r=(v->vfo && v->ch.rx_hz==f.best_hz)?v->rssi_dbm:f.best_rssi;
@@ -6945,6 +6972,16 @@ static bool fc_ui_key(const input_event_t *ev)
         if (cs==FC_CTCSS_SCAN || cs==FC_CTCSS_WAIT) return true;
     }
 #endif
+    /* P129-F03: 4 = 12.5 kHz (fast), 5 = 6.25 kHz, 6 = 2.5 kHz (fine) coarse step, while sweeping or found */
+    if(ev->gesture==GESTURE_PRESS && ev->action>=ACT_DIGIT_0+4 && ev->action<=ACT_DIGIT_0+6) {
+        static const uint32_t steps[3]={12500u,6250u,2500u};
+        const uint32_t step=steps[ev->action-(ACT_DIGIT_0+4)];
+        if(gen==fc_ui_gen && (lock||found)) {
+            if(!radio_hk6b_fc_step(gen,step)) ui_toast("Radio busy");
+            else ui_toast(step==12500u?"Step 12.5 kHz":step==6250u?"Step 6.25 kHz":"Step 2.5 kHz");
+        }
+        ui_dirty(); return true;
+    }
     if(found && ev->gesture==GESTURE_PRESS) {
         if(ev->action==ACT_DIGIT_0+1) {
 #if CONFIG_SUBTONE

@@ -595,11 +595,14 @@ bool radio_hk6b_fc_copy(uint32_t generation);
 bool radio_hk6b_fc_next(uint32_t generation);
 bool radio_hk6b_fc_custom(uint32_t lo, uint32_t hi);
 bool radio_hk6b_fc_dir(uint32_t generation, bool up);
+/* P129-F03: coarse sweep step 12500 / 6250 / 2500 Hz, also kept for the next sweeps */
+bool radio_hk6b_fc_step(uint32_t generation, uint32_t step_hz);
 bool radio_hk6b_fc_pause(uint32_t generation);
 bool radio_hk6b_fc_exit(uint32_t generation, bool keep);
 bool radio_hk6b_fc_locked(void);
 #if CONFIG_DMR
-enum { FC_DMR_IDLE, FC_DMR_SEARCH, FC_DMR_FOUND, FC_DMR_TIMEOUT, FC_DMR_REJECT };
+enum { FC_DMR_IDLE, FC_DMR_SEARCH, FC_DMR_FOUND, FC_DMR_TIMEOUT, FC_DMR_REJECT,
+       FC_DMR_LISTEN /* P129-F04: identified, VFO in DMR with its CC / TS and hear all (temporary) */ };
 bool radio_hk6b_fc_dmr(uint32_t generation);
 bool radio_hk6b_fc_dmr_manual(uint32_t hz);
 uint8_t radio_hk6b_fc_dmr_view(uint32_t generation);
