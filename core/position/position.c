@@ -396,7 +396,12 @@ void position_nmea(const char *s, size_t n, bool gps, uint32_t now_ms)
 		f->utc_time_ms = now_ms;
 	}
 	if (!x.fix) {
-		f->valid = false;
+		// HK6B P130: one sentence without a fix doesn't drop a fix the other kind gave a moment ago. A GPS near the
+		// edge of a fix (an ATGM336H outdoors) can send RMC 'A' and GGA quality 0 in the same second, and the fix
+		// went on and off with every sentence: the map's own position, the Auto source between GPS and fixed
+		if ((int32_t)(now_ms - f->f.ms) >= (int32_t)POSITION_NOFIX_HOLD_MS) {
+			f->valid = false;
+		}
 	} else {
 		f->valid = true;
 		f->f.lat = x.lat;

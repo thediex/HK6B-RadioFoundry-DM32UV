@@ -52,6 +52,10 @@ typedef enum {
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
     SCR_HK6B_FC,
 #endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
+    SCR_HK6B_MAP,			/* P130: Tools > APRS Map (ui_hk6b_map.c) */
+    SCR_HK6B_MAP_MENU,			/* P130-F14: el menu al entrar: Seguimiento APRS / Mi posicion */
+#endif
 	SCR_COUNT
 } ui_scr_t;
 
@@ -63,6 +67,7 @@ typedef enum {
 #define SF_FIND		0x10u	// digits type the query (Find)
 #define SF_NO_STRIP	0x20u	// no status strip while the radio is idle (About: the owner's call); RX / TX bring it back
 #define SF_HINT_FN	0x40u	// the hint is built when drawn (hint_fn), not a marked text (hint)
+#define SF_APP_KEYS	0x80u	// HK6B P130: the side keys are this screen's (ACT_HK6B_APP_SK1 / _SK2), not Settings > Keys'
 
 typedef struct {
 	uint8_t scr;

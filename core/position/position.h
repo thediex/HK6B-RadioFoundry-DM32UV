@@ -24,6 +24,7 @@
 
 #define POSITION_ALT_NONE	INT32_MIN
 #define POSITION_STALE_MS	60000u		// a GPS / host fix older than this doesn't count
+#define POSITION_NOFIX_HOLD_MS	3000u		// HK6B P130: no-fix sentences drop a fix only this long after it
 
 // The Position source setting, and the source a position came from
 typedef enum { POSITION_AUTO, POSITION_GPS, POSITION_HOST, POSITION_FIXED, POSITION_PREF_COUNT } position_pref_t;

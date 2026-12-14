@@ -604,6 +604,69 @@ static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, cons
 	wake_req = true;
 }
 
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_APRS_RX
+// HK6B P130: every APRS packet decoded shows on screen (Home, VFO, the map: the screens that draw the banner) as an
+// info banner: the station, its distance and bearing when both positions are known, and its comment or status.
+// Looked at twice a second: the newest heard_ms of the station list moves on with each packet heard
+static void hk6b_aprs_heard_tick(uint32_t now_ms)
+{
+	static uint32_t next_ms, seen_ms;
+	static bool started;
+	if ((int32_t)(now_ms - next_ms) < 0) {
+		return;
+	}
+	next_ms = now_ms + 500u;
+	uint8_t n = ui_svc_aprs_station_count();
+	aprs_station_t s, best;
+	bool got = false;
+	for (uint8_t i = 0; i < n; i++) {
+		if (ui_svc_aprs_station(i, &s) && (!got || (int32_t)(s.heard_ms - best.heard_ms) > 0)) {
+			best = s;
+			got = true;
+		}
+	}
+	if (!got) {
+		started = true;
+		return;
+	}
+	if (!started || best.heard_ms == seen_ms) {	// what was heard before the first look isn't news
+		started = true;
+		seen_ms = best.heard_ms;
+		return;
+	}
+	seen_ms = best.heard_ms;
+	char title[UI_BANNER_TEXT], text[UI_BANNER_TEXT];
+	sbuf_t b;
+	sb_init(&b, title, sizeof title);
+	sb_str(&b, "APRS ");
+	sb_str(&b, best.call);
+	uint32_t m;
+	uint16_t deg;
+	if (ui_svc_aprs_range(&best, &m, &deg)) {
+		sb_chr(&b, ' ');
+		if (m >= 10000u) {
+			sb_u32(&b, m / 1000u, 1);
+		} else {
+			sb_u32(&b, m / 1000u, 1);
+			sb_chr(&b, '.');
+			sb_u32(&b, (m % 1000u) / 100u, 1);
+		}
+		sb_str(&b, " km ");
+		sb_u32(&b, deg, 1);
+		sb_str(&b, GLYPH_DEGREE);
+	}
+	sb_init(&b, text, sizeof text);
+	if (best.text[0] != '\0') {
+		sb_str(&b, best.text);
+	} else if (best.has_pos) {
+		sb_str(&b, best.direct ? "Posicion, directo" : "Posicion, por digi");
+	} else {
+		sb_str(&b, best.direct ? "Paquete, directo" : "Paquete, por digi");
+	}
+	banner(UI_BANNER_INFO, false, 0, title, text);
+}
+#endif
+
 bool ui_app_take_wake(void)
 {
 	bool w = wake_req;
@@ -2458,6 +2521,18 @@ void ui_app_key(const input_event_t *ev)
 			return;
 #endif
 #endif
+#if HK6B_MAP_KEYFN
+		case ACT_HK6B_APRS_MAP:	// HK6B P130: the APRS Map side key opens the map, or closes it
+			if (stack[sp].scr == SCR_HK6B_MAP || stack[sp].scr == SCR_HK6B_MAP_MENU) {
+				if (stack[sp].scr == SCR_HK6B_MAP)
+					ui_pop();	// el mapa (el radio vuelve a donde estaba)
+				if (stack[sp].scr == SCR_HK6B_MAP_MENU)
+					ui_pop();	// y su menu
+			} else if (!ui_st.entry) {
+				ui_push(SCR_HK6B_MAP_MENU, 0);	// F14: el menu de modos
+			}
+			return;
+#endif
 		case ACT_COPY_VFO:
 			copy_to_vfo();
 			return;
@@ -2677,6 +2752,12 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 	knob_tick(v);
 #endif
 	ui_svc_poll();
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_APRS_RX
+	hk6b_aprs_heard_tick(now_ms);
+#endif
+#if CONFIG_KEY_ASSIGN && HK6B_MAP_KEYFN
+	ui_svc_keys_app((ui_scr[stack[sp].scr]->flags & SF_APP_KEYS) != 0);
+#endif
 	ui_svc_keys_poll();
 #if CONFIG_ZONE_EDIT
 	ui_svc_zone_poll();

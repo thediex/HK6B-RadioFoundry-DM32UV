@@ -22,6 +22,9 @@ static const uint8_t fn_action[KEYFN_COUNT] = {
 #if CONFIG_BCAST_FM && CONFIG_VFO_FM
 	[KEYFN_HK6B_FM_RADIO] = ACT_HK6B_FM_RADIO,
 #endif
+#if HK6B_MAP_KEYFN
+	[KEYFN_HK6B_APRS_MAP] = ACT_HK6B_APRS_MAP,
+#endif
 };
 
 bool keyassign_allowed(uint8_t fn, bool hold)
@@ -32,6 +35,10 @@ bool keyassign_allowed(uint8_t fn, bool hold)
 	#if !(CONFIG_BCAST_FM && CONFIG_VFO_FM)
 	if (fn == KEYFN_HK6B_FM_RADIO) return false;
 	#endif
+#if !HK6B_MAP_KEYFN
+	if (fn == KEYFN_HK6B_APRS_MAP)
+		return false;
+#endif
 	if (fn == KEYFN_MONITOR_LATCH || fn == KEYFN_HEAR_ALL) {
 		return false;	// retired
 	}

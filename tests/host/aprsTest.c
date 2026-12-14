@@ -146,14 +146,27 @@ static void test_hdlc(void)
 		}
 	}
 	CHECK(got == n && same, "decode got %zu", got);
-	// a flipped bit fails the FCS
+	// HK6B P130: one wrong tone is mended (hdlc.c fix_one_bit): the frame comes out as it was sent
 	hdlc_dec_init(&d);
 	tones[10] ^= 0x10;
+	got = 0;
+	same = false;
+	for (uint32_t i = 0; i < e.nbits; i++) {
+		size_t k = hdlc_dec_bit(&d, hdlc_tone_bit(tones, i));
+		if (k) {
+			got = k;
+			same = k == n && memcmp(d.buf, frame, n) == 0;
+		}
+	}
+	CHECK(got == n && same, "one wrong tone mended, got %zu", got);
+	// two wrong tones apart fail the FCS
+	hdlc_dec_init(&d);
+	tones[14] ^= 0x04;
 	got = 0;
 	for (uint32_t i = 0; i < e.nbits; i++) {
 		got += hdlc_dec_bit(&d, hdlc_tone_bit(tones, i));
 	}
-	CHECK(got == 0 && d.fcs_errors + d.aborts >= 1, "bad bit got %zu", got);
+	CHECK(got == 0 && d.fcs_errors + d.aborts >= 1, "bad bits got %zu", got);
 	CHECK(hdlc_flags_for_ms(300, 1200, 2) == 45, "flags 300 ms %u", hdlc_flags_for_ms(300, 1200, 2));
 	// the first bits: a flag 0x7E LSB first is 0 1 1 1 1 1 1 0; from mark, a 0 changes the tone (NRZI)
 	hdlc_enc_init(&e, tones, sizeof(tones));

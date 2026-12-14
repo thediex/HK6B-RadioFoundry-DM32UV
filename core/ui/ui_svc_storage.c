@@ -1666,6 +1666,9 @@ static uint16_t key_slots[KEYASSIGN_SLOTS];
 static uint16_t key_job_slots[KEYASSIGN_SLOTS];	// what the job writes (filled only while no job is pending)
 static uint32_t key_serial;
 static bool key_loaded, key_dirty;
+#if HK6B_MAP_KEYFN
+static bool key_app;		// HK6B P130: the side keys belong to the screen on top (SF_APP_KEYS)
+#endif
 
 static void key_apply(void)
 {
@@ -1673,8 +1676,34 @@ static void key_apply(void)
 	uint8_t n = board.keymap_len > INPUT_KEYS_MAX ? INPUT_KEYS_MAX : board.keymap_len;
 	keyassign_build(board.keymap, n, board.side_keys, board.side_key_count, key_slots, map);
 	keyassign_build_home(map, n, board.home_keys, board.home_key_count, board.side_key_count, key_slots);
+#if HK6B_MAP_KEYFN
+	// HK6B P130: inside an app screen (SF_APP_KEYS) the side keys are the app's, whatever Settings > Keys gives them
+	if (key_app) {
+		for (uint8_t i = 0; i < n; i++) {
+			for (uint8_t r = 0; r < board.side_key_count && r < 2u; r++) {
+				if (map[i].bit == board.side_keys[r]) {
+					map[i].short_action = map[i].long_action = (uint8_t)(ACT_HK6B_APP_SK1 + r);
+					map[i].raw_edges = false;
+					map[i].repeat = false;
+					map[i].dtmf = 0;
+				}
+			}
+		}
+	}
+#endif
 	input_set_keymap(map);
 }
+
+#if HK6B_MAP_KEYFN
+void ui_svc_keys_app(bool on)
+{
+	if (on == key_app)
+		return;
+	key_app = on;
+	if (key_loaded)
+		key_apply();	// else key_load builds it with the flag
+}
+#endif
 
 static void key_load(void)
 {

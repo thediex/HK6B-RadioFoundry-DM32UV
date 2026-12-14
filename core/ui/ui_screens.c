@@ -890,8 +890,10 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 	gfx_clear(ui_col.bg);
 
 	const char *word = "HK6B";
-	const font_t *wf = gfx_text_width(L->large, word) <= w - 4 ? L->large :
-		gfx_text_width(L->medium, word) <= w - 4 ? L->medium : L->small;
+	const char *word2 = "ASOREC";	// HK6B P130-F15: parte de la marca, debajo de HK6B y del mismo tamano
+#define HK6B_FITS(f) (gfx_text_width(f, word) <= w - 4 && gfx_text_width(f, word2) <= w - 4)
+	const font_t *wf = HK6B_FITS(L->large) ? L->large : HK6B_FITS(L->medium) ? L->medium : L->small;
+#undef HK6B_FITS
 	// The owner's lines (the CPS boot text): as large as fits, never dropped
 	const char *lines[2] = { line1 != NULL ? line1 : "", line2 != NULL ? line2 : "" };
 	int n_lines = (lines[0][0] != '\0') + (lines[1][0] != '\0');
@@ -922,7 +924,9 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 	int gap = h >= 200 ? 8 : h >= 100 ? 4 : 2;
 	const char *credit = "Based on RadioFoundry";
 	bool show_credit = h >= 200 && gfx_text_width(ff, credit) <= w - 4;
-	int text_h = wf->h + gap + (n_lines > 0 ? gap + n_lines * lf->h : 0) +
+	// la segunda palabra de la marca solo en pantallas altas (en 128 x 64 no cabe junto al dibujo)
+	const int brand_h = h >= 200 ? gap / 2 + wf->h : 0;
+	int text_h = wf->h + brand_h + gap + (n_lines > 0 ? gap + n_lines * lf->h : 0) +
 		(show_credit ? ff->h + gap : 0);
 	int avail = foot_y - gap - text_h - gap;
 	int r = avail / 2;				// the mark is 2 r tall
@@ -964,8 +968,14 @@ void ui_draw_splash(const char *board_name, const char *version, const char *lin
 		draw_mark(x0 + (sw - 4) / 2, y + row_h / 2, side_r);
 		gfx_text(wf, x0 + sw, y + (row_h - wf->h) / 2, word, ui_col.fg);
 		y += row_h;
-	} else
+	} else {
 		y += draw_wordmark(wf, y);
+		if (brand_h > 0) {
+			y += gap / 2;
+			gfx_text(wf, (w - gfx_text_width(wf, word2)) / 2, y, word2, ui_col.fg);
+			y += wf->h;
+		}
+	}
 	gfx_hline(w / 2 - w / 6, y + gap / 2, w / 3, gfx_bpp() == 1 ? ui_col.fg : HK6B_CYAN);
 	y += gap;
 	if (n_lines > 0) {

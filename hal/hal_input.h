@@ -30,6 +30,9 @@ typedef enum {
 	// back into the key's own action elsewhere. The gesture says press or long press
 	ACT_HOME_KEY_1, ACT_HOME_KEY_2, ACT_HOME_KEY_3, ACT_HOME_KEY_4,
 	ACT_HK6B_FM_RADIO,	// HK6B: open or close broadcast FM
+	ACT_HK6B_APRS_MAP,	// HK6B P130: open or close Tools > APRS Map (a side key function)
+	ACT_HK6B_APP_SK1,	// HK6B P130: the side keys inside an app screen (SF_APP_KEYS): their own actions there,
+	ACT_HK6B_APP_SK2,	// the gesture says press or long press; their usual function again once it is left
 	ACT_COUNT
 } input_action_t;
 

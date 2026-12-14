@@ -12,6 +12,10 @@
 #if CONFIG_APRS
 #include "hal_time.h"
 #include "aprs/aprs.h"
+#include "aprs/hdlc.h"
+#if defined(HK6B_FREQCOPY_DM32)
+#include "aprs/hk6b_aprs_scope.h"
+#endif
 #include "board.h"
 #include "aprs/aprs_beacon.h"
 
@@ -65,6 +69,25 @@ void debuglink_view_aprs(uint8_t part, dl_text_t *t)
 
 	if (part == 1) {
 		view_settings(t);
+		// HK6B P130: the tone meter here, in aprs_set: the aprs section is near a reply's size
+#if defined(HK6B_FREQCOPY_DM32)
+		{	// HK6B P130: tone meter (hk6b_aprs_scope.h): rms,peak,dc,zc_hz then the share of power at 600..3000 Hz
+			hk6b_scope_t w[2];
+			hk6b_scope_get(&w[0], &w[1]);
+			for (int k = 0; k < 2; k++) {
+				dl_text(t, "aprs.scope_%s=%u,%u,%u,%d,%u", k == 0 ? "best" : "last", (unsigned)w[k].ms, w[k].rms,
+					w[k].peak, w[k].dc, w[k].zc_hz);
+				for (int b = 0; b < HK6B_SCOPE_BINS; b++) {
+					dl_text(t, ",%u", w[k].permille[b]);
+				}
+				dl_text(t, "\n");
+			}
+			uint8_t cs;
+			uint32_t cn, ca;
+			hk6b_scope_capture_state(&cs, &cn, &ca);
+			dl_text(t, "aprs.cap=%u,%u,%u\n", cs, (unsigned)cn, (unsigned)ca);
+		}
+#endif
 		return;
 	}
 	aprs_get_view(&v);
@@ -97,6 +120,15 @@ void debuglink_view_aprs(uint8_t part, dl_text_t *t)
 	dl_text(t, "aprs.rx_peak=%u\naprs.rx_bits=%u\naprs.rx_hdlc_frames=%u\naprs.rx_fcs_errors=%u\naprs.rx_aborts=%u\n"
 		"aprs.rx_start_fails=%u\n", rs.peak, (unsigned)rs.bits, (unsigned)rs.frames, (unsigned)rs.fcs_errors,
 		(unsigned)rs.aborts, (unsigned)rs.start_fails);
+	{	// HK6B P130: frames mended, and the last one that failed its FCS (hex of its first bytes)
+		uint8_t bad[HDLC_BAD_KEEP];
+		size_t blen, k = hdlc_last_bad(bad, 24u, &blen);	// 24 bytes: the section is near a reply's size
+		dl_text(t, "aprs.rx_fixed=%u\naprs.rx_last_bad_len=%u\naprs.rx_last_bad=", (unsigned)hdlc_fixed(), (unsigned)blen);
+		for (size_t i = 0; i < k; i++) {
+			dl_text(t, "%02x", bad[i]);
+		}
+		dl_text(t, "\n");
+	}
 	aprs_msg_t m;	// the newest message received (the inbox is small: its count stops at full)
 	if (aprs_msg_peek(0, &m)) {
 		dl_text_kv_str(t, "aprs.msg_from", m.from);
@@ -231,6 +263,11 @@ size_t debuglink_cmd_aprs(const uint8_t *req, uint16_t len, uint8_t *out, size_t
 	case DL_APRS_OP_SET:
 		st = n == 5 ? set_field(a[0], get32(a + 1)) : DL_ST_BAD_ARG;
 		break;
+#if defined(HK6B_FREQCOPY_DM32)
+	case 0x40:	// HK6B P130: start a capture of the APRS receive audio (hk6b_aprs_scope.h); DMR voice off until restart
+		st = hk6b_scope_capture_arm() ? DL_ST_OK : DL_ST_UNAVAILABLE;
+		break;
+#endif
 	default:
 		st = DL_ST_BAD_ARG;
 		break;

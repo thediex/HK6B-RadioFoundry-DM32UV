@@ -12,6 +12,16 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "hal_input.h"
+#include "config.h"
+
+#ifndef HK6B_MAP_KEYFN
+// HK6B P130: the APRS Map side key function exists where the map screen does (ui_hk6b_map.c)
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
+#define HK6B_MAP_KEYFN	1
+#else
+#define HK6B_MAP_KEYFN	0
+#endif
+#endif
 
 #define KEYASSIGN_SLOTS		10
 #define KEYASSIGN_MARKER	0x4B02u	// "K", layout 2
@@ -42,6 +52,7 @@ typedef enum {
 	KEYFN_TONE_BURST,	// FM repeater access, raw edges (press only)
 	KEYFN_TALK_LABEL,	// Home's talk line: the talkgroup's name or its number first (CONFIG_DMR)
 	KEYFN_HK6B_FM_RADIO,	// HK6B: broadcast FM shortcut (append only)
+	KEYFN_HK6B_APRS_MAP,	// HK6B P130: open / close Tools > APRS Map (append only)
 	KEYFN_COUNT
 } keyfn_t;
 

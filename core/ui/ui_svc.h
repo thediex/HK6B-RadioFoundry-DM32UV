@@ -14,6 +14,15 @@
 #include <stddef.h>
 #include "config.h"
 #include "i18n.h"
+
+#ifndef HK6B_MAP_KEYFN
+// HK6B P130: the APRS Map side key function exists where the map screen does (ui_hk6b_map.c)
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
+#define HK6B_MAP_KEYFN	1
+#else
+#define HK6B_MAP_KEYFN	0
+#endif
+#endif
 #include "radio/radio.h"
 #include "codeplug/zone_edit.h"
 #if CONFIG_SATELLITE_TLE
@@ -544,6 +553,9 @@ void ui_svc_poll(void);
 // Every UI pass: the side key assignment follows a codeplug a CPS wrote, and a change made in Settings goes to the
 // codeplug (CONFIG_KEY_ASSIGN)
 void ui_svc_keys_poll(void);
+// HK6B P130: on, the side keys send ACT_HK6B_APP_SK1 / _SK2 (an app screen's own keys); off, their usual functions.
+// Called each UI tick with the top screen's SF_APP_KEYS (CONFIG_KEY_ASSIGN, HK6B_MAP_KEYFN)
+void ui_svc_keys_app(bool on);
 // A home key's event (ACT_HOME_KEY_n, board.home_keys): the action it does now, its function on Home (home true) or
 // the key's own action elsewhere; ACT_NONE for nothing. Any other action comes back as it is (CONFIG_KEY_ASSIGN)
 uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);

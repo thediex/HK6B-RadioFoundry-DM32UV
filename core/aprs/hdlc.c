@@ -88,6 +88,7 @@ uint16_t hdlc_flags_for_ms(uint16_t ms, uint16_t baud, uint16_t min)
 void hdlc_dec_init(hdlc_dec_t *d)
 {
 	memset(d, 0, sizeof(*d));
+	d->stuff_at = UINT32_MAX;
 }
 
 static void append(hdlc_dec_t *d, bool bit)
@@ -104,6 +105,74 @@ static void append(hdlc_dec_t *d, bool bit)
 		d->buf[d->nbits >> 3] |= (uint8_t)(1u << (d->nbits & 7u));
 	}
 	d->nbits++;
+}
+
+// HK6B P130: a frame whose FCS fails because of one wrong bit, or one wrong tone (two neighbouring bits), is mended. The FCS is a CRC, linear apart from its start
+// value and final inversion, so the difference between the FCS computed and the one received (the syndrome) depends
+// only on which bit is wrong: the syndrome of bit i is the register after a 1 enters at bit i and the rest of the
+// frame's bits enter as 0s. Walking back from the last bit finds the one whose syndrome matches, if any, in one pass
+// (no table, no recomputed CRC), the pair's syndrome too. A syndrome of one bit is a wrong bit in the FCS itself: the frame is right. Tried
+// only on frames that start with an address of callsign characters, so channel noise isn't turned into frames.
+static bool addr_like(const uint8_t *a)
+{
+	for (int i = 0; i < 6; i++) {
+		uint8_t c = (uint8_t)(a[i] >> 1);
+		if ((a[i] & 1u) || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ')) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static uint32_t fixed_n;
+static uint8_t bad_keep[HDLC_BAD_KEEP];
+static uint16_t bad_len;
+
+uint32_t hdlc_fixed(void)
+{
+	return fixed_n;
+}
+
+size_t hdlc_last_bad(uint8_t *out, size_t max, size_t *len)
+{
+	size_t n = bad_len < HDLC_BAD_KEEP ? bad_len : HDLC_BAD_KEEP;
+	if (n > max) {
+		n = max;
+	}
+	memcpy(out, bad_keep, n);
+	*len = bad_len;
+	return n;
+}
+
+static bool fix_one_bit(uint8_t *buf, size_t len)	// len: the frame and its FCS
+{
+	const size_t n = len - 2u;
+	const uint16_t fcs = (uint16_t)(buf[n] | (buf[n + 1u] << 8));
+	const uint16_t syn = (uint16_t)(ax25_fcs(buf, n) ^ fcs);
+
+	if (syn == 0u || !addr_like(buf)) {
+		return false;
+	}
+	if ((syn & (syn - 1u)) == 0u) {
+		return true;		// the wrong bit is in the FCS
+	}
+	// A tone decided wrong flips two neighbouring bits (NRZI: the change before it and the one after): bits i and i + 1
+	// together have the syndrome s(i) ^ s(i + 1)
+	uint16_t s = 0x8408u, next = 0u;	// s(i): a 1 in the last bit, then each bit before it one more step
+	for (uint32_t i = (uint32_t)n * 8u; i-- > 0u;) {
+		if (s == syn) {
+			buf[i >> 3] ^= (uint8_t)(1u << (i & 7u));
+			return true;
+		}
+		if (next != 0u && (uint16_t)(s ^ next) == syn) {
+			buf[i >> 3] ^= (uint8_t)(1u << (i & 7u));
+			buf[(i + 1u) >> 3] ^= (uint8_t)(1u << ((i + 1u) & 7u));
+			return true;
+		}
+		next = s;
+		s = (s & 1u) ? (uint16_t)((s >> 1) ^ 0x8408u) : (uint16_t)(s >> 1);
+	}
+	return false;
 }
 
 size_t hdlc_dec_bit(hdlc_dec_t *d, bool mark)
@@ -129,21 +198,35 @@ size_t hdlc_dec_bit(hdlc_dec_t *d, bool mark)
 	if (d->ones == 6) {			// 0111111 0: a flag
 		if (d->in_frame && d->nbits >= 7u) {
 			uint32_t n = d->nbits - 7u;	// the flag's first seven bits went in
+			// HK6B P130: a sender that leaves out the stuffed 0 after a frame ending in five 1s (seen on a Quansheng
+			// UV-K10PRO's APRS) makes the flag's own 0 read as that stuffed 0: the frame then ends where it was dropped
+			if ((n & 7u) != 0 && d->stuff_at == d->nbits - 6u) {
+				n = d->stuff_at;
+			}
 			if ((n & 7u) == 0 && n / 8u >= HDLC_FRAME_MIN) {
 				size_t len = n / 8u;
 				uint16_t fcs = (uint16_t)(d->buf[len - 2u] | (d->buf[len - 1u] << 8));
-				if (ax25_fcs(d->buf, len - 2u) == fcs) {
+				bool good = ax25_fcs(d->buf, len - 2u) == fcs;
+				if (!good && fix_one_bit(d->buf, len)) {
+					good = true;
+					fixed_n++;
+				}
+				if (good) {
 					d->frames++;
 					out = len - 2u;
 				} else {
 					d->fcs_errors++;
+					bad_len = (uint16_t)len;
+					memcpy(bad_keep, d->buf, len < HDLC_BAD_KEEP ? len : HDLC_BAD_KEEP);
 				}
 			}
 		}
 		d->in_frame = true;
 		d->nbits = 0;
+		d->stuff_at = UINT32_MAX;
 	} else if (d->ones == 5) {
 		// a stuffed 0: dropped
+		d->stuff_at = d->nbits;
 	} else if (d->in_frame) {
 		append(d, false);
 	}

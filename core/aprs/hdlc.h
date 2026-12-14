@@ -43,6 +43,7 @@ typedef struct {
 	uint8_t ones;
 	bool in_frame;		// a flag was seen: bits are collected
 	uint32_t nbits;
+	uint32_t stuff_at;	// HK6B P130: nbits when the last stuffed 0 was dropped (a missing stuff bit before a flag)
 	uint8_t buf[HDLC_BUF_MAX];
 	uint32_t frames, fcs_errors, aborts;	// counters
 } hdlc_dec_t;
@@ -51,5 +52,11 @@ void hdlc_dec_init(hdlc_dec_t *d);
 // One tone decision. Returns the length of a frame (without its FCS, in d->buf) when a closing flag ends one whose FCS
 // checks, else 0. The frame is valid until the next call
 size_t hdlc_dec_bit(hdlc_dec_t *d, bool mark);
+
+// HK6B P130: frames mended (one wrong bit or one wrong tone, hdlc.c), and the start of the last frame whose FCS failed
+// and couldn't be mended (its length in bytes with the FCS, and up to HDLC_BAD_KEEP of them), for the debug link
+#define HDLC_BAD_KEEP	32u
+uint32_t hdlc_fixed(void);
+size_t hdlc_last_bad(uint8_t *out, size_t max, size_t *len);
 
 #endif

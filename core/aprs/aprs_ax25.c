@@ -9,6 +9,9 @@
 #if CONFIG_APRS_AFSK
 #include <string.h>
 #include "aprs/aprs_int.h"
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_APRS_RX
+#include "aprs/hk6b_aprs_scope.h"
+#endif
 #include "aprs/hdlc.h"
 #include "aprs/kiss.h"
 #include "board.h"
@@ -912,6 +915,9 @@ void aprs_ax25_rx_service(const aprs_radio_t *r, uint32_t now_ms)
 		uint16_t n = (uint16_t)(sizeof(aprs_s.rxbuf) / sizeof(aprs_s.rxbuf[0]));
 		uint16_t k;
 		while ((k = own ? h->rx_read(aprs_s.rxbuf, n) : (uint16_t)audio_mux_aprs_read(aprs_s.rxbuf, n)) != 0) {
+#if defined(HK6B_FREQCOPY_DM32)
+			hk6b_scope_feed(aprs_s.rxbuf, k, now_ms);	// HK6B P130: tone meter for the debug link
+#endif
 			aprs_rx_audio(aprs_s.rxbuf, k, now_ms);
 		}
 	}

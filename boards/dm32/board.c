@@ -244,7 +244,8 @@ static const hal_flash_map_t flash_map = {
 	.satellite_size = CONFIG_SATELLITE_TLE ? 0x003000u : 0u,	// 3 sectors; 8 KB remains for the stub write test
 	.openfw_eeprom = 0x700000u,
 	.openfw_flash = 0x720000u,
-	.openfw_end = 0xF00000u,
+	.openfw_end = 0xB00000u,	// HK6B P130: 0xB00000-0xEFFFFF (4 MiB) is the map zone (ui_hk6b_map.c); CPS and the DMR ID
+					// database stay below it
 	.calibration_addr = 0,
 	.calibration_size = 0,
 	.native_addr = 0xF00000u,

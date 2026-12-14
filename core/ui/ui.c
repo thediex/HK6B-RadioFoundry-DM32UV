@@ -34,7 +34,7 @@
 // Every word here is RAM on all radios: raise it only by what the check shows
 #define UI_TASK_STACK_WORDS	516
 
-#define SPLASH_MS		1000
+#define SPLASH_MS		5000	// HK6B P130-F15: 5 s de inicio con la marca (antes 1 s), contados desde que se ve
 #define FRAME_MIN_MS		50	// at most 20 redraws a second
 // Keys still waiting put a redraw off, so a burst of keys costs one: a changed list repaints most of a large panel
 // (a full frame of a 240x320 panel driven a byte at a time is near 0.2 s). Not longer than this, so the screen keeps
@@ -108,6 +108,7 @@ static void ui_task(void *arg)
 	bool have_fb = gfx_init(board.display);
 	input_event_t ev;
 
+	const uint32_t splash_t0 = hal_millis();	// HK6B P130-F15: desde cuando se ve el inicio
 	if (have_fb) {
 		ui_layout_init();
 		char line1[17], line2[17];
@@ -119,7 +120,11 @@ static void ui_task(void *arg)
 	}
 	ui_app_init();
 	set_backlight(ui_app_brightness());
-	vTaskDelay(pdMS_TO_TICKS(SPLASH_MS));
+	{	// HK6B P130-F15: lo que tardo ui_app_init cuenta dentro de los SPLASH_MS
+		const uint32_t shown = hal_millis() - splash_t0;
+		if (shown < SPLASH_MS)
+			vTaskDelay(pdMS_TO_TICKS(SPLASH_MS - shown));
+	}
 	while (input_next(&ev, 0))
 		;	// keys pressed during the splash are dropped
 	radio_get_view(&view);

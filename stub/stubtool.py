@@ -587,6 +587,10 @@ def check_univ_load(image, load, window=None):
     return run, end
 
 
+# HK6B: the data flash's map zone per board (boards/dm32/board.c openfw_end ends the CPS area there) and the package magic
+MAP_ZONES = {"dm32": (0xB00000, 0xF00000)}
+MAP_MAGIC = b"HK6BMAP1"
+
 # Board profiles for the universal stub (CONFIG, op 0x0D), from each board's [flash.stub] (boards/<id>/board.toml):
 # board id echoed by HELLO, power latch / power key pins (255 = none), whether the data memory is the SPI NAND, the
 # program flash size. VERSION's board= names them on the RadioFoundry route; --board at power-on. Unknown radio: GENERIC (no
@@ -1315,7 +1319,7 @@ class Radio:
         except protect.ProtectedError as e:
             raise DumpError(str(e))
 
-    def check_write_range(self, mem, start, end, app=False, rom_flag=False):
+    def check_write_range(self, mem, start, end, app=False, rom_flag=False, map_zone=False):
         """Refuse a write or erase of [start, end) before anything is sent: whole sectors, never the NAND, only the
         allowed regions, and never a protected region of the board the stub is configured for (board.toml
         [[flash.protect]], rfoundry/protect.py)."""
@@ -1329,10 +1333,46 @@ class Radio:
             raise DumpError("the NAND is read only here")
         ok = self.write_ok(mem) + ([(APP_START, APP_END)] if app and mem == "progmem" else [])
         ok += [(0, SECTOR)] if rom_flag and mem == "progmem" else []
+        ok += [self.map_zone()] if map_zone and mem == "q128" and self.map_zone() else []
         if not any(a <= start and end <= b for a, b in ok):
             raise DumpError("%s 0x%X-0x%X is outside the allowed write regions: %s" %
                             (MEM[mem][4], start, end, ", ".join("0x%X-0x%X" % r for r in self.write_ok(mem))
                              or "none for the %s (board.toml [flash.stub] write_test)" % self.profile["name"]))
+
+    def map_zone(self):
+        """HK6B: the map zone a --write-map may touch (boards/dm32/board.c openfw_end), None on other radios."""
+        bid = next((k for k, b in C7_BOARDS.items() if b is self.profile
+                    or (self.profile.get("id") and b["id"] == self.profile.get("id"))), None)
+        return MAP_ZONES.get(bid)
+
+    def write_map(self, data, progress=None):
+        """HK6B: write a .hk6bmap map package (hk6b_mapa.py) at the start of the map zone: header and CRC checked first,
+        only the sectors that differ are written, then verified by CRC. Nothing outside the zone is touched."""
+        zone = self.map_zone()
+        if zone is None:
+            raise DumpError("--write-map: this radio has no HK6B map zone (DM-32UV only)")
+        data = bytes(data)
+        if len(data) < 64 or data[:8] != MAP_MAGIC:
+            raise DumpError("--write-map: not an HK6B map package (.hk6bmap)")
+        ver, hsize = int.from_bytes(data[8:10], "little"), int.from_bytes(data[10:12], "little")
+        total, crc = int.from_bytes(data[12:16], "little"), int.from_bytes(data[16:20], "little")
+        if ver != 1 or hsize != 64 or total != len(data) or zlib.crc32(data[64:]) & 0xFFFFFFFF != crc:
+            raise DumpError("--write-map: the package header or CRC does not match its content: generate it again")
+        start, zend = zone
+        end = start + (len(data) + SECTOR - 1) // SECTOR * SECTOR
+        if end > zend:
+            raise DumpError("--write-map: %d bytes do not fit the %d KiB map zone" % (len(data), (zend - start) // 1024))
+        padded = data + b"\xff" * (end - start - len(data))
+        mem = "q128"
+        self.check_writable()
+        self.check_write_range(mem, start, end, map_zone=True)
+        self.check_id(mem, end)
+        todo = self.verify(mem, padded, start)
+        self.write_sectors(mem, padded, start, todo, progress)
+        bad = self.verify(mem, padded, start) if todo else []
+        if bad:
+            raise DumpError("verify after write: sectors differ at %s" % ", ".join("0x%X" % x for x in bad))
+        return len(todo), (end - start) // SECTOR - len(todo)
 
     def write_ok(self, mem):
         """The regions a write or erase may touch besides the application: the program flash's test sectors, and the data
@@ -3272,6 +3312,9 @@ def main(argv=None, raise_errors=False):
                     "program flash at 0xC000: only changed 4 KB sectors are written, then verified; the bootloader is never touched. "
                     "Use with --rfoundry-enter (radio running RadioFoundry) or the boot-ROM load; finish with --boot reset. On a radio with "
                     "RadioFoundry's first stage at 0xC000 (DB25-D) give the _install.bin, which starts with it")
+    ap.add_argument("--write-map", metavar="FILE", help="HK6B (DM-32UV): write a .hk6bmap map package (hk6b_mapa.py) into the "
+                    "data flash's map zone 0xB00000-0xEFFFFF: header and CRC checked first, changed 4 KB sectors only, then "
+                    "verified; nothing else is touched. Finish with --boot reset")
     ap.add_argument("--replace-stage", action="store_true", help="let --write-app put an image that does not start with "
                     "RadioFoundry's first stage over one (the radio then starts only what the image holds at 0xC000)")
     ap.add_argument("--attach", action="store_true", help="the stub from an earlier run is still up: skip the boot")
@@ -3303,7 +3346,7 @@ def main(argv=None, raise_errors=False):
         a.port = find_running_radio()
     if not a.port:
         ap.error("give PORT")
-    if a.port.startswith("udp:") and (a.write_app or a.write_q128) and not a.boot:
+    if a.port.startswith("udp:") and (a.write_app or a.write_q128 or a.write_map) and not a.boot:
         a.boot = "reset"	# the radio sits in the stub until reset, and comes back in network mode by itself
     jobs = []                                   # (mem, file, start, end, twice)
     if a.out:
@@ -3315,8 +3358,18 @@ def main(argv=None, raise_errors=False):
                 ap.error("--nand needs --nand-range (the chip is 256 MB)")
             jobs.append((mem, f, rng))
     if not (jobs or a.probe or a.peek or a.verify_progmem or a.verify_q128 or a.verify_nand or a.led_test or a.led_seq or a.boot or a.write_test or a.write_app or a.write_q128
-            or a.secreg or a.write_secreg):
+            or a.write_map or a.secreg or a.write_secreg):
         ap.error("nothing to do: give --progmem, --q128, --verify-*, --probe, --peek or OUT")
+    if a.write_map:
+        # checked before the radio is touched: the radio checks it again (CRC) before writing
+        try:
+            head = open(a.write_map, "rb").read(64)
+        except OSError as e:
+            ap.error("--write-map: %s" % e)
+        if head[:8] != MAP_MAGIC:
+            ap.error("--write-map: %s is not an HK6B map package (.hk6bmap, from hk6b_mapa.py)" % a.write_map)
+        if a.board and a.board not in MAP_ZONES:
+            ap.error("--write-map is for the DM-32UV (--board dm32)")
     if (a.secreg or a.write_secreg) and a.board in C7_BOARDS:
         ap.error("--secreg and --write-secreg are for the STM32 radios; the HR_C7000 stub has no security register ops")
     if a.write_secreg:
@@ -3355,6 +3408,8 @@ def main(argv=None, raise_errors=False):
                 if a.board is None:
                     print("RadioFoundry reports board %r: not one with a stub profile, using the generic one" % name)
         if a.board in f4stub.BOARDS:
+            if a.write_map:
+                raise DumpError("--write-map is for the DM-32UV (HK6B map zone)")
             return f4stub.run(a, port, reopen)
         if a.write_app:                         # before the stub goes in: a refusal leaves the radio as it was
             why = image_board_check(open(a.write_app, "rb").read(), a.board)
@@ -3388,7 +3443,7 @@ def main(argv=None, raise_errors=False):
         jobs = [(mem, f) + parse_range(rng, radio.mem_size(mem)) for mem, f, rng in jobs]
         if a.baud == "off":
             pass
-        elif radio.sector_op and (a.baud == "auto" or (a.baud is None and (jobs or a.write_app))):
+        elif radio.sector_op and (a.baud == "auto" or (a.baud is None and (jobs or a.write_app or a.write_map))):
             b = radio.auto_baud()               # protocol 7: proven both ways, and it falls back by itself if it stops holding
             print("serial link at %d baud" % b)
         elif a.baud == "auto":                  # an older stub: no way back from a raised rate that stops holding
@@ -3424,6 +3479,14 @@ def main(argv=None, raise_errors=False):
             nw, nk = radio.write_image(image, replace_stage=a.replace_stage, progress=lambda i, n: print("\rwriting sector %d of %d changed" % (i + 1, n), end="", flush=True))
             print("\n%s: %d bytes, %d sectors written, %d unchanged, verified by CRC, %.0f s" % (a.write_app, len(image), nw, nk, time.monotonic() - t0))
             print("sha256", fingerprint(a.write_app))
+            if not a.boot:
+                print(restart_hint(a.board))
+        if a.write_map:
+            pkg = open(a.write_map, "rb").read()
+            t0 = time.monotonic()
+            nw, nk = radio.write_map(pkg, progress=lambda i, n: print("\rwriting map sector %d of %d changed" % (i + 1, n), end="", flush=True))
+            print("\n%s: %d bytes in the map zone, %d sectors written, %d unchanged, verified by CRC, %.0f s"
+                  % (a.write_map, len(pkg), nw, nk, time.monotonic() - t0))
             if not a.boot:
                 print(restart_hint(a.board))
         if a.write_test:
