@@ -211,6 +211,15 @@ uint8_t ui_theme_get(void);
 void ui_accent_set(uint8_t accent);
 void ui_strip_set(bool filled);
 void ui_hk6b_classic_set(bool classic);	// HK6B P132: Home in the classic look (UI_SET_HK6B_CLASSIC_HOME)
+// HK6B P133: frequencies in solid digits (UI_SET_HK6B_SOLID_DIGITS), for the Home and the Air Band app
+void ui_hk6b_solid_set(bool solid);
+bool ui_hk6b_solid(void);
+// HK6B P133: the frequency digits' color (UI_SET_HK6B_DIGIT_COLOR) and its unlit segments, dark theme values
+void ui_hk6b_digit_set(uint8_t color);
+void ui_hk6b_digit_colors(color_t *lit, color_t *ghost);
+// Text (digits, '.', '-', ' ') in the largest font scaled to h pixels high, strokes thickened, centered on cx; the
+// right edge
+int ui_hk6b_big_text(int cx, int y, int h, const char *s, color_t c);
 
 // Pick fonts and place the regions; call after gfx_init
 void ui_layout_init(void);

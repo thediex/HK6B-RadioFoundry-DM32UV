@@ -738,7 +738,9 @@ static void fc_dmr_start(uint32_t generation)
 static void fc_dmr_manual_start(uint32_t hz)
 {
     dlog("F29 manual lock=%u session=%u", (unsigned)fc_rf_lock, (unsigned)fc_session);
-    if (fc_rf_lock || fc_session) return;
+    /* HK6B P133: a Frequency Copy session already open (a sweep done first) no longer stops DMR FIND: its origin is
+     * captured and BACK still returns there. Only a sweep running or a found DMR call being played waits */
+    if (fc_rf_lock || fc_dmr_listening) return;
     ++fc_gen;
     memset(&fc,0,sizeof fc);
     fc_auto_listen=false;
@@ -772,6 +774,15 @@ static void fc_dmr_manual_start(uint32_t hz)
             return;
         }
         dlog("F33 lab prepared");
+    } else if (!fc_allowed(true) && fc_comm_hz(hz) && fc_safe(true) && !fc_ptt_inhibit &&
+               !(sm.view.ch.mode==RADIO_MODE_DMR && sm.view.dmr.killed)) {
+        /* HK6B P133: every other origin (an FM, NXDN or P25 memory, a DMR or NXDN VFO, a DMR memory with a privacy
+         * key) answered DMR UNAVAILABLE: the probe runs on an FM VFO only. As the sweeps do, Frequency Copy's own
+         * session takes the radio to an FM VFO first (fc_prepare) and BACK puts the origin back
+         * (radio_sm_fc_return, request 10) */
+        if (!fc_session) { radio_sm_fc_capture(&sm,&fc_origin); fc_session=true; }
+        bool prep=fc_prepare(2);
+        dlog("P133 find from vfo=%u mode=%u prep=%u",(unsigned)fc_origin.vfo,(unsigned)fc_origin.mode,(unsigned)prep);
     }
     fc_dmr_probe(hz);
     /* F58: manual DMR FIND keeps listening until BACK. */

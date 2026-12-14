@@ -29,6 +29,8 @@ static bool ui_strip_fill;
 #if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
 static bool hk_classic;		// HK6B P132: Settings > Display > Classic Home (ui_hk6b_classic_set)
 #endif
+static bool hk_solid;			// HK6B P133: Settings > Display > Solid digits (ui_hk6b_solid_set)
+static uint8_t hk_digit;		// HK6B P133: Settings > Display > Digit color (ui_hk6b_digit_set)
 
 // The highlight color over the theme's own (Settings > Display), one shade per color for both the filled status strip
 // (reverse video: the color as background, text and icons black) and the focus highlight (black text), so the two
@@ -165,6 +167,100 @@ void ui_accent_set(uint8_t accent)
 {
 	ui_accent = accent;
 	ui_theme_set(ui_theme);
+}
+
+void ui_hk6b_solid_set(bool solid)
+{
+	hk_solid = solid;
+}
+
+bool ui_hk6b_solid(void)
+{
+	return hk_solid;
+}
+
+void ui_hk6b_digit_set(uint8_t color)
+{
+	hk_digit = color < 8u ? color : 0u;
+}
+
+// The digits' color and their unlit segments (a fifth of it, as the amber's ghost): amber, green, white, yellow,
+// orange, red, cyan, light blue. Green, white, red and cyan are the panel's own: no more palette entries
+void ui_hk6b_digit_colors(color_t *lit, color_t *ghost)
+{
+	static const uint8_t rgb[8][3] = { { 240, 168, 0 }, { 40, 184, 72 }, { 255, 255, 255 }, { 255, 224, 0 },
+					   { 255, 112, 0 }, { 224, 32, 32 }, { 0x25, 0xC9, 0xFF }, { 96, 160, 255 } };
+	const uint8_t *c = rgb[hk_digit < 8u ? hk_digit : 0u];
+	*lit = RGB565(c[0], c[1], c[2]);
+	*ghost = hk_digit == 0u ? RGB565(0x30, 0x22, 0x04) : RGB565(c[0] / 5u, c[1] / 5u, c[2] / 5u);
+}
+
+// HK6B P133: solid digits for readers the seven segments don't suit (broken strokes are hard to read with
+// astigmatism, as a user reported): the largest bitmap font scaled to h, each stroke widened one pixel to the right,
+// ink runs drawn as boxes (no gaps between the scaled pixels). The point and the dash keep their places; a space is a
+// blank cell
+// A glyph pixel's ink: 1 bit, or 2 bits of coverage (the anti-aliased fonts the firmware links: P133-F04, the
+// 1-bit reading drew them broken on the radio) taken as ink from half coverage up
+static bool hk_ink(const font_t *f, const uint8_t *g, int col)
+{
+	if (f->bpp == 2)
+		return ((g[col >> 2] >> (6 - 2 * (col & 3))) & 3u) >= 2u;
+	return (g[col >> 3] & (0x80u >> (col & 7))) != 0;
+}
+
+int ui_hk6b_big_text(int cx, int y, int h, const char *s, color_t c)
+{
+	// the font the firmware draws its largest text with (anti-aliased there; the simulator has both sets)
+	const font_t *f = FONT_AA_LARGEST;
+	const int n = (int)strlen(s);
+	// a scaled cell: h / f->h; the point takes half a cell
+	// strokes widened about a twentieth of the height: bolder for weak eyes, the counters still open (P133-F04)
+	const int cw = f->w * h / f->h, pw = cw / 2 + 2, bold = h / 20 > 1 ? h / 20 : 1;
+	int total = 0;
+	for (int i = 0; i < n; i++)
+		total += s[i] == '.' ? pw : cw;
+	int x = cx - total / 2;
+	for (int i = 0; i < n; i++) {
+		const char ch = s[i];
+		int top, rows;
+		const uint8_t *g = ch == ' ' ? NULL : font_glyph(f, (uint8_t)ch, &top, &rows);
+		const int adv = ch == '.' ? pw : cw;
+		// the point and the dash: drawn, a square and a bar (the font's are thin)
+		if (ch == '.') {
+			const int d = cw / 4 + 1;
+			gfx_fill(x + (pw - d) / 2, y + h - d - h / 16, d, d, c);
+			x += adv;
+			continue;
+		}
+		if (ch == '-') {
+			gfx_fill(x + cw / 6, y + h / 2 - h / 16, cw - cw / 3, h / 8 + 1, c);
+			x += adv;
+			continue;
+		}
+		if (g != NULL) {
+			const int bytes = (f->w * f->bpp + 7) / 8;
+			// the glyph's left edge in the font cell sits a little in: scale from col 0
+			for (int r = 0; r < rows; r++, g += bytes) {
+				const int y0 = y + (top + r) * h / f->h, y1 = y + (top + r + 1) * h / f->h;
+				if (y1 <= y0)
+					continue;
+				int col = 0;
+				while (col < f->w) {
+					while (col < f->w && !hk_ink(f, g, col))
+						col++;
+					if (col >= f->w)
+						break;
+					const int start = col;
+					while (col < f->w && hk_ink(f, g, col))
+						col++;
+					const int x0 = x + start * cw / f->w, x1 = x + col * cw / f->w + bold;
+					gfx_fill(x0, y0, x1 - x0, y1 - y0, c);
+				}
+			}
+		}
+		x += adv;
+	}
+	return x;
 }
 
 void ui_hk6b_classic_set(bool classic)
@@ -2719,7 +2815,7 @@ static bool hk_es(void)
 }
 #define HK_L(en, sp)	(hk_es() ? (sp) : (en))
 
-static color_t K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN, K_BG;
+static color_t K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN, K_BG, K_DIGIT;
 
 static bool hk6b_home_on(const radio_view_t *v, const ui_state_t *s)
 {
@@ -2745,6 +2841,7 @@ static void hk6b_home_colors(void)
 		K_WHITE = K_AMBER = K_RED = K_CYAN = ui_col.fg;
 		K_DIM = K_GREEN = ui_col.dim;
 		K_LINE = K_GHOST = ui_col.line;
+		K_DIGIT = ui_col.fg;
 		K_PANEL = ui_col.idle;
 		return;
 	}
@@ -2756,7 +2853,7 @@ static void hk6b_home_colors(void)
 	K_RED = RGB565(224, 32, 32);
 	K_PANEL = RGB565(0x10, 0x1A, 0x26);
 	K_LINE = RGB565(0x2C, 0x50, 0x6E);
-	K_GHOST = RGB565(0x30, 0x22, 0x04);
+	ui_hk6b_digit_colors(&K_DIGIT, &K_GHOST);	// the digits' color (Settings > Display), its unlit segments
 	K_CYAN = RGB565(0x25, 0xC9, 0xFF);
 }
 
@@ -2947,11 +3044,11 @@ static void __attribute__((noinline)) hk_freq_row(const radio_view_t *v, const u
 	const font_t *tiny = ui_layout.tiny, *large = ui_layout.large;
 	const int W = gfx_width();
 	const bool tx = v->state == RS_TX;
-	const color_t fc = tx ? K_RED : K_AMBER;
+	const color_t fc = tx ? K_RED : K_DIGIT;
 	char d[UI_ENTRY_MAX + 8], rest[4];
 	if (s->entry && s->entry_len > 6) {
 		home_entry_text(s, d, sizeof d);
-		gfx_text_bg(large, x0 + (pw - gfx_text_width(large, d)) / 2, yy + (dh - large->h) / 2, d, K_AMBER, K_PANEL);
+		gfx_text_bg(large, x0 + (pw - gfx_text_width(large, d)) / 2, yy + (dh - large->h) / 2, d, K_DIGIT, K_PANEL);
 		return;
 	}
 	if (s->entry) {
@@ -2962,7 +3059,23 @@ static void __attribute__((noinline)) hk_freq_row(const radio_view_t *v, const u
 	} else {
 		hk_hz_digits(tx ? v->ch.tx_hz : v->ch.rx_hz, d, rest);
 	}
-	int rx = hk_freq7(W / 2 - 12, yy, dw, dh, d, fc);
+	int rx;
+	if (hk_solid) {
+		// solid digits: "146.940" in a font, no ghost segments (a leading blank for under 100 MHz is dropped)
+		char t[8];
+		int k = 0;
+		for (int i = 0; i < 6; i++) {
+			if (i == 0 && d[0] == ' ')
+				continue;
+			t[k++] = d[i];
+			if (i == 2)
+				t[k++] = '.';
+		}
+		t[k] = 0;
+		rx = ui_hk6b_big_text(W / 2 - 12, yy, dh, t, fc);	// dh: hk_panel makes it taller in solid mode
+	} else {
+		rx = hk_freq7(W / 2 - 12, yy, dw, dh, d, fc);
+	}
 	gfx_text_bg(tiny, x0 + pw - 4 - gfx_text_width(tiny, "MHz"), yy + dh - tiny->h, "MHz", K_DIM, K_PANEL);
 	if (rest[0])
 		gfx_text_bg(ui_layout.small, rx + 3, yy, rest, fc, K_PANEL);
@@ -3051,7 +3164,8 @@ static int __attribute__((noinline)) hk_panel(const radio_view_t *v, const ui_st
 	color_t lc = hk_info_text(v, s, info, sizeof info);
 	const bool has_info = info[0] != 0 && !card;
 	const bool big = v->vfo || s->entry;
-	const int name_h = L->large->h, dh = big ? 42 : 34, dw = big ? 23 : 20;
+	// solid digits a little taller than the segments: larger for weak eyes (Settings > Display > Solid digits)
+	const int name_h = L->large->h, dh = (big ? 42 : 34) + (hk_solid ? 6 : 0), dw = big ? 23 : 20;
 	const int ph = 5 + (big ? 0 : name_h + 4) + dh + 5 + (has_info ? L->tiny->h + 4 : 0) +
 		(digital ? L->medium->h + 4 : 0);
 	gfx_fill(x0, y, pw, ph, K_PANEL);
@@ -3280,21 +3394,29 @@ static void __attribute__((noinline)) hk_dmr_card(const radio_view_t *v, const u
 			sb_str(&b, " RPT");
 		if (d->privacy)
 			sb_str(&b, " ENC");
-		y = hk_card_line(L->small, x, y, w, y_end, buf, K_DIM);
+		y = hk_card_line(L->medium, x, y, w, y_end, buf, K_WHITE);
 		sb_init(&b, buf, sizeof buf);
 		sb_mmss(&b, v->tx_elapsed_ms / 1000u);
 		if (v->tot_s) {
 			sb_str(&b, TR(PART_OF, " of "));
 			sb_mmss(&b, v->tot_s);
 		}
-		hk_card_line(L->small, x, y, w, y_end, buf, K_WHITE);
+		hk_card_line(L->medium, x, y, w, y_end, buf, K_RED);
 		return;
 	}
 	sb_init(&b, buf, sizeof buf);
 	sb_caller(&b, &d->call);
-	const font_t *big = gfx_text_width(L->large, buf) <= w ? L->large : L->medium;
-	y = hk_card_line(big, x, y, w, y_end, buf,
-			 d->call.emergency ? K_AMBER : d->state == RDMR_RX ? K_WHITE : K_DIM);
+	// HK6B P133: the caller large, in two lines when it is long
+	if (gfx_text_width(L->large, buf) <= w) {
+		y = hk_card_line(L->large, x, y, w, y_end, buf,
+				 d->call.emergency ? K_AMBER : d->state == RDMR_RX ? K_WHITE : K_DIM);
+	} else {
+		char two[2][64];
+		int n = wrap_lines(L->large, buf, w, 2, two, false);
+		for (int i = 0; i < n; i++)
+			y = hk_card_line(L->large, x, y, w, y_end, two[i],
+					 d->call.emergency ? K_AMBER : d->state == RDMR_RX ? K_WHITE : K_DIM);
+	}
 	sb_init(&b, buf, sizeof buf);
 	if (d->call.src_name[0] != '\0') {
 		sb_str(&b, "ID ");
@@ -3313,17 +3435,29 @@ static void __attribute__((noinline)) hk_dmr_card(const radio_view_t *v, const u
 		sb_str(&b, " ENC");
 	if (d->call.emergency)
 		sb_str(&b, TR(CALL_CHIP_EMERGENCY, " EMERGENCY"));
-	y = hk_card_line(L->small, x, y, w, y_end, buf, d->call.emergency ? K_AMBER : K_DIM);
+	y = hk_card_line(L->medium, x, y, w, y_end, buf, K_AMBER);
+	// where the call goes, large, before the talker alias (HK6B P133: it is what tells whether to answer)
+	const char *why = d->state == RDMR_RX_OTHER ? (d->call.encrypted ?
+		TR(CALL_WHY_ENCRYPTED, "Encrypted: not played") :
+		TR(CALL_WHY_OTHER_TG, "Other TG: not played")) : !d->codec ? TR(WHY_NO_CODEC, "No codec: voice off") :
+			NULL;
+	if (why != NULL) {
+		y = hk_card_line(L->medium, x, y, w, y_end, why, K_AMBER);
+	} else {
+		sb_init(&b, buf, sizeof buf);
+		sb_call_dst(&b, &d->call);
+		y = hk_card_line(gfx_text_width(L->large, buf) <= w ? L->large : L->medium, x, y, w, y_end, buf, K_CYAN);
+	}
 	if (d->alias[0] != '\0' && s->alias_show) {
 		char lines[2][64];
 		sb_init(&b, buf, sizeof buf);
 		sb_chr(&b, '"');
 		sb_str(&b, d->alias);
 		sb_chr(&b, '"');
-		int room = (y_end - y) / L->small->h - 1;	// where the call goes stays
-		int n = wrap_lines(L->small, buf, w, room >= 2 ? 2 : 1, lines, false);
+		int room = (y_end - y) / L->medium->h;
+		int n = wrap_lines(L->medium, buf, w, room >= 2 ? 2 : 1, lines, false);
 		for (int i = 0; i < n; i++)
-			y = hk_card_line(L->small, x, y, w, y_end, lines[i], K_CYAN);
+			y = hk_card_line(L->medium, x, y, w, y_end, lines[i], K_WHITE);
 	}
 	if (d->call.gps_valid) {
 		sb_init(&b, buf, sizeof buf);
@@ -3336,17 +3470,70 @@ static void __attribute__((noinline)) hk_dmr_card(const radio_view_t *v, const u
 		}
 		y = hk_card_line(L->small, x, y, w, y_end, buf, K_WHITE);
 	}
-	const char *why = d->state == RDMR_RX_OTHER ? (d->call.encrypted ?
-		TR(CALL_WHY_ENCRYPTED, "Encrypted: not played") :
-		TR(CALL_WHY_OTHER_TG, "Other TG: not played")) : !d->codec ? TR(WHY_NO_CODEC, "No codec: voice off") :
-			NULL;
-	if (why != NULL) {
-		hk_card_line(L->small, x, y, w, y_end, why, K_AMBER);
-	} else {
-		sb_init(&b, buf, sizeof buf);
-		sb_call_dst(&b, &d->call);
-		hk_card_line(L->medium, x, y, w, y_end, buf, K_WHITE);
+
+}
+#endif
+
+#if CONFIG_AIR
+// HK6B P133: an NXDN or P25 call under the HK6B top part, in large letters (the panel above already has the
+// frequency, the state row the signal, so the card is only who calls and to whom): the caller's name (or ID) large,
+// in two lines when it is long, the ID in amber, the talkgroup (or "Private to"), ENC when encrypted, and the
+// previous speakers in the room left. The same fields as hk6b_air_card, which the classic Home keeps
+static void __attribute__((noinline)) hk_air_card_big(const radio_view_t *v, const ui_state_t *s, int y)
+{
+	const ui_layout_t *L = &ui_layout;
+	const font_t *sm = L->small, *md = L->medium, *lg = L->large;
+	air_call_t c;
+	if (!air_call(v, &c))
+		return;
+	const int x = 8, w = gfx_width() - 16, y_end = L->hint_y - 4;
+	char buf[48];
+	sbuf_t b;
+	if (s->banner.kind == UI_BANNER_NONE)
+		gfx_rect(2, y, gfx_width() - 4, y_end - y + 2, K_GREEN);
+	y += 4;
+	int enc_w = 0;
+	if (c.enc) {
+		enc_w = gfx_text_width(sm, "ENC") + 12;
+		gfx_pill(sm, x + w - enc_w, y, sm->h, "ENC", K_BG, K_AMBER);
 	}
+	// who: the name, else the ID
+	sb_init(&b, buf, sizeof buf);
+	if (c.display_name) {
+		sb_str(&b, c.display_name);
+	} else if (c.src) {
+		sb_str(&b, "ID ");
+		sb_u32(&b, c.src, 1);
+	} else {
+		sb_str(&b, TR(STATE_RECEIVING, "Receiving"));
+	}
+	const int nw = w - (enc_w ? enc_w + 4 : 0);
+	if (gfx_text_width(lg, buf) <= nw) {
+		y = hk_card_line(lg, x, y, nw, y_end, buf, K_WHITE);
+	} else {
+		char lines[2][64];
+		int n = wrap_lines(lg, buf, nw, 2, lines, false);
+		for (int i = 0; i < n; i++)
+			y = hk_card_line(lg, x, y, nw, y_end, lines[i], K_WHITE);
+	}
+	y += 2;
+	// the ID under a name, large in amber
+	if (c.display_name && c.src) {
+		sb_init(&b, buf, sizeof buf);
+		sb_str(&b, "ID ");
+		sb_u32(&b, c.src, 1);
+		y = hk_card_line(y + lg->h <= y_end ? lg : md, x, y, w, y_end, buf, K_AMBER) + 2;
+	}
+	// to whom
+	sb_init(&b, buf, sizeof buf);
+	sb_str(&b, c.unit ? TR(CALL_VALUE_PRIVATE_TO, "Private to ") : "TG ");
+	sb_u32(&b, c.dst, 1);
+	y = hk_card_line(y + lg->h <= y_end && gfx_text_width(lg, buf) <= w ? lg : md, x, y, w, y_end, buf, K_CYAN) + 2;
+#if CONFIG_NXDN
+	// the previous speakers, as the classic card's footer
+	if (v->ch.mode == RADIO_MODE_NXDN && s->nxdn_history_count >= 2 && y_end - y >= sm->h)
+		hk6b_nxdn_history(s, y, y_end - y, true);
+#endif
 }
 #endif
 
@@ -3367,7 +3554,7 @@ static int __attribute__((noinline)) hk6b_home_top(const radio_view_t *v, const 
 	gfx_clear(K_BG);
 	{
 		// the panel's colors take palette entries first (16 at a time on this display), as in the Air Band app
-		const color_t pal[] = { K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN };
+		const color_t pal[] = { K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN, K_DIGIT };
 		for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++)
 			gfx_pixel((int)i, 0, pal[i]);
 	}
@@ -3466,6 +3653,11 @@ static void __attribute__((noinline)) hk6b_home_draw(const radio_view_t *v, cons
 	}
 #endif
 	int ay = hk6b_home_top(v, s);
+#if CONFIG_AIR
+	if (v->state == RS_RX && hk_air_played(v)) {
+		hk_air_card_big(v, s, ay);	// an NXDN or P25 call: who calls, in large letters
+	} else
+#endif
 	if (hk_activity_wanted(v) && ui_layout.hint_y - ay >= ui_layout.small->h) {
 		const int sy = ui_layout.activity_y, sh = ui_layout.activity_h;
 		ui_layout.activity_y = ay;

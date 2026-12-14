@@ -282,6 +282,9 @@ typedef struct {
 
 #define SETTINGS_HK6B_APRS_POWER_H	0x01u
 #define SETTINGS_HK6B_HOME_CLASSIC	0x02u	// HK6B P132: Home in the classic look (Settings > Display)
+#define SETTINGS_HK6B_SOLID_DIGITS	0x04u	// HK6B P133: frequencies in solid digits, not seven segments
+#define SETTINGS_HK6B_DIGIT_SHIFT	3u	// HK6B P133: bits 3..5, the frequency digits' color (0 amber .. 7)
+#define SETTINGS_HK6B_DIGIT_MASK	0x38u
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field

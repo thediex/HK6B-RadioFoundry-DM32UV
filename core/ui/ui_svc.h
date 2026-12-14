@@ -482,6 +482,12 @@ typedef enum {
 	// HK6B P132: Home in the classic look, 1 on; 0 (the default) the HK6B look (Settings > Display;
 	// settings_t.hk6b_flags SETTINGS_HK6B_HOME_CLASSIC)
 	UI_SET_HK6B_CLASSIC_HOME,
+	// HK6B P133: the HK6B Home's and the Air Band app's frequency in solid digits (a font, stroke unbroken), 1 on;
+	// 0 (the default) seven segments (settings_t.hk6b_flags SETTINGS_HK6B_SOLID_DIGITS)
+	UI_SET_HK6B_SOLID_DIGITS,
+	// HK6B P133: the frequency digits' color, 0 amber (the default), 1 green, 2 white, 3 yellow, 4 orange, 5 red,
+	// 6 cyan, 7 light blue (settings_t.hk6b_flags bits 3..5)
+	UI_SET_HK6B_DIGIT_COLOR,
 	UI_SET_COUNT
 } ui_setting_t;
 

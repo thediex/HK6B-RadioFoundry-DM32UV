@@ -39,7 +39,7 @@
 // Colors: a dark avionics panel. The display holds 16 colors at a time, the status strip's included, so the panel
 // uses the dark theme's own (black, white, gray, amber, green, red) and four more of its own. The night theme gets its
 // shades of red instead (air_colors)
-static color_t C_BG, C_PANEL, C_LINE, C_AMBER, C_GHOST, C_WHITE, C_DIM, C_GREEN, C_RED, C_CYAN;
+static color_t C_BG, C_PANEL, C_LINE, C_AMBER, C_GHOST, C_WHITE, C_DIM, C_GREEN, C_RED, C_CYAN, C_DIGIT;
 
 static void air_colors(void)
 {
@@ -49,6 +49,7 @@ static void air_colors(void)
 		C_DIM = C_GREEN = ui_col.dim;
 		C_LINE = C_GHOST = ui_col.line;
 		C_PANEL = ui_col.idle;
+		C_DIGIT = ui_col.fg;
 		return;
 	}
 	C_BG = RGB565(0, 0, 0);
@@ -59,7 +60,7 @@ static void air_colors(void)
 	C_RED = RGB565(224, 32, 32);
 	C_PANEL = RGB565(0x10, 0x1A, 0x26);
 	C_LINE = RGB565(0x2C, 0x50, 0x6E);
-	C_GHOST = RGB565(0x30, 0x22, 0x04);
+	ui_hk6b_digit_colors(&C_DIGIT, &C_GHOST);	// HK6B P133: Settings > Display > Digit color
 	C_CYAN = RGB565(0x25, 0xC9, 0xFF);
 }
 
@@ -326,7 +327,7 @@ static void seg_draw(int x, int y, int w, int h, int t, uint8_t on)
 		// one pixel off each end: the segments stand apart, as on a real display
 		const bool horiz = s[i].w > s[i].h;
 		gfx_fill(s[i].x + (horiz ? 1 : 0), s[i].y + (horiz ? 0 : 1), s[i].w - (horiz ? 2 : 0), s[i].h - (horiz ? 0 : 2),
-			 (on >> i) & 1u ? C_AMBER : C_GHOST);
+			 (on >> i) & 1u ? C_DIGIT : C_GHOST);
 	}
 }
 
@@ -345,6 +346,20 @@ static void freq_draw(int cx, int y, int dw, int dh)
 			khz /= 10u;
 		}
 	}
+	if (ui_hk6b_solid()) {
+		// HK6B P133: Settings > Display > Solid digits: the frequency in a font, strokes unbroken
+		char t[8];
+		int k = 0;
+		for (int i = 0; i < 6; i++) {
+			// the next digit to type blinks, as on the segments
+			t[k++] = air.ent_len > 0 && i >= air.ent_len && ((hal_millis() / 400u) & 1u) ? ' ' : d[i];
+			if (i == 2)
+				t[k++] = '.';
+		}
+		t[k] = 0;
+		(void)ui_hk6b_big_text(cx, y, dh, t, C_DIGIT);
+		return;
+	}
 	const int t = dw / 4 > 3 ? dw / 4 : 3, gap = dw / 4, dot = t + 4;
 	const int total = 6 * dw + 5 * gap + dot;
 	int x = cx - total / 2;
@@ -356,7 +371,7 @@ static void freq_draw(int cx, int y, int dw, int dh)
 		seg_draw(x, y, dw, dh, t, on);
 		x += dw + gap;
 		if (i == 2) {
-			gfx_fill(x - gap / 2, y + dh - t, t, t, C_AMBER);	// the point
+			gfx_fill(x - gap / 2, y + dh - t, t, t, C_DIGIT);	// the point
 			x += dot;
 		}
 	}
@@ -469,7 +484,7 @@ static void air_draw(void)
 		// The panel's colors take their palette entries first (16 at a time on this display): text drawn before them
 		// fills the free ones with its anti-aliased edges, and a color that finds none takes the nearest (the digits
 		// came out in their own ghost color). One pixel each where the status strip is drawn over them next
-		const color_t pal[] = { C_PANEL, C_LINE, C_AMBER, C_GHOST, C_WHITE, C_DIM, C_GREEN, C_RED, C_CYAN };
+		const color_t pal[] = { C_PANEL, C_LINE, C_AMBER, C_GHOST, C_WHITE, C_DIM, C_GREEN, C_RED, C_CYAN, C_DIGIT };
 		for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++) {
 			gfx_pixel((int)i, 0, pal[i]);
 		}

@@ -320,6 +320,10 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return (SETTINGS_FIELD(accent) & SETTINGS_ACCENT_PLAIN) == 0;
 	case UI_SET_HK6B_CLASSIC_HOME:
 		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_HOME_CLASSIC) != 0;
+	case UI_SET_HK6B_SOLID_DIGITS:
+		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_SOLID_DIGITS) != 0;
+	case UI_SET_HK6B_DIGIT_COLOR:
+		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_DIGIT_MASK) >> SETTINGS_HK6B_DIGIT_SHIFT;
 	case UI_SET_UPDOWN_HOME:
 		return settings_updown_home_of(SETTINGS_FIELD(updown_home));
 	case UI_SET_LABEL_FIRST:
@@ -498,9 +502,19 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_HK6B_CLASSIC_HOME:
+	case UI_SET_HK6B_SOLID_DIGITS: {
+		const uint8_t bit = id == UI_SET_HK6B_CLASSIC_HOME ? SETTINGS_HK6B_HOME_CLASSIC : SETTINGS_HK6B_SOLID_DIGITS;
 		st = settings_begin();
-		st->hk6b_flags = (uint8_t)(value ? st->hk6b_flags | SETTINGS_HK6B_HOME_CLASSIC :
-					   st->hk6b_flags & ~SETTINGS_HK6B_HOME_CLASSIC);
+		st->hk6b_flags = (uint8_t)(value ? st->hk6b_flags | bit : st->hk6b_flags & ~bit);
+		settings_end(hal_millis());
+		return true;
+	}
+	case UI_SET_HK6B_DIGIT_COLOR:
+		if (value < 0 || value > 7)
+			return false;
+		st = settings_begin();
+		st->hk6b_flags = (uint8_t)((st->hk6b_flags & ~SETTINGS_HK6B_DIGIT_MASK) |
+					   ((uint32_t)value << SETTINGS_HK6B_DIGIT_SHIFT));
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_THEME:

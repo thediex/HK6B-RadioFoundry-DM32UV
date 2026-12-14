@@ -7308,6 +7308,21 @@ static const tr_id_t n_accent[] = { TRN(VALUE_DEFAULT, "Default"), TRN(SET_VALUE
 	TRN(SET_VALUE_ACCENT_ORANGE, "Orange"), TRN(SET_VALUE_ACCENT_YELLOW, "Yellow"),
 	TRN(SET_VALUE_ACCENT_TEAL, "Teal"), TRN(SET_VALUE_ACCENT_LIGHT_BLUE, "Light blue"),
 	TRN(SET_VALUE_ACCENT_PURPLE, "Purple"), TRN(SET_VALUE_ACCENT_PINK, "Pink") };
+#if defined(HK6B_FREQCOPY_DM32)
+// HK6B P133: the frequency digits' colors (UI_SET_HK6B_DIGIT_COLOR); the names come from hk6b_digit_name, the catalog
+// ids here only size the list
+static const int16_t v_hk6b_digit[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+static const tr_id_t n_hk6b_digit[] = { TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_DEFAULT, "Default"),
+	TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_DEFAULT, "Default"),
+	TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_DEFAULT, "Default") };
+static const char *hk6b_digit_name(int32_t v, bool sp)
+{
+	static const char *const en[8] = { "Amber", "Green", "White", "Yellow", "Orange", "Red", "Cyan", "Light blue" };
+	static const char *const es[8] = { "\xC1mbar", "Verde", "Blanco", "Amarillo", "Naranja", "Rojo", "Cian",
+					    "Azul claro" };
+	return v >= 0 && v < 8 ? (sp ? es[v] : en[v]) : "?";
+}
+#endif
 #endif
 static const int16_t v_tot[] = { 0, 30, 60, 120, 180, 300, 600 };
 static const tr_id_t n_tot[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_30_S, "30 s"), TRN(VALUE_1_MIN, "1 min"),
@@ -7573,6 +7588,12 @@ static const set_item_t s_display[] = {
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
 	// HK6B P132: named in set_name (no catalog key): "Classic Home" / "Inicio clásico"
 	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "HK6B home screen style inicio clasico pantalla", UI_SET_HK6B_CLASSIC_HOME),
+	// HK6B P133: named in set_name: "Solid digits" / "N\xFAmeros s\xF3lidos"
+	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "HK6B frequency font digits numeros solidos segmentos fuente",
+	       UI_SET_HK6B_SOLID_DIGITS),
+	// HK6B P133: named in set_name and set_value_text (hk6b_digit_name): "Digit color" / "Color de n\xFAmeros"
+	LIST(TRN(SET_LABEL_HIGHLIGHT_COLOR, "Highlight color"), "HK6B frequency digits color numeros color frecuencia",
+	     UI_SET_HK6B_DIGIT_COLOR, v_hk6b_digit, n_hk6b_digit),
 #endif
 	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "accessibility", UI_SET_LARGE_TEXT),
 	TOGGLE(TRN(SET_LABEL_HINT_ROW, "Hint row"), "help", UI_SET_HINTS),
@@ -7860,9 +7881,14 @@ static const char *set_name(const set_item_t *s, bool english)
 	if (s->id == UI_SET_HK6B_BP_KEY_2) return "BP slot 2";
 	if (s->id == UI_SET_HK6B_BP_KEY_3) return "BP slot 3";
 	if (s->id == UI_SET_HK6B_BP_KEY_4) return "BP slot 4";
-	if (s->id == UI_SET_HK6B_CLASSIC_HOME) {
+	if (s->id == UI_SET_HK6B_CLASSIC_HOME || s->id == UI_SET_HK6B_SOLID_DIGITS || s->id == UI_SET_HK6B_DIGIT_COLOR) {
 		const char *c = lang_code(lang_current());
-		return !english && c != NULL && c[0] == 'e' && c[1] == 's' ? "Inicio cl\xE1sico" : "Classic Home";
+		const bool sp = !english && c != NULL && c[0] == 'e' && c[1] == 's';
+		if (s->id == UI_SET_HK6B_DIGIT_COLOR)
+			return sp ? "Color de n\xFAmeros" : "Digit color";
+		if (s->id == UI_SET_HK6B_SOLID_DIGITS)
+			return sp ? "N\xFAmeros s\xF3lidos" : "Solid digits";
+		return sp ? "Inicio cl\xE1sico" : "Classic Home";
 	}
 #if CONFIG_KEY_ASSIGN
 	if (s->name == TR_NONE)
@@ -8155,6 +8181,13 @@ static void set_value_text(const set_item_t *s, int32_t v, char *out, size_t len
 		sb_str(&b, v ? TR(VALUE_ON, "On") : TR(VALUE_OFF, "Off"));
 		break;
 	case ST_LIST:
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
+		if (s->id == UI_SET_HK6B_DIGIT_COLOR) {
+			const char *c = lang_code(lang_current());
+			sb_str(&b, hk6b_digit_name(v, c != NULL && c[0] == 'e' && c[1] == 's'));
+			break;
+		}
+#endif
 #if CONFIG_KEY_ASSIGN
 		{
 			const char *home = home_key_default(s->id, v);
