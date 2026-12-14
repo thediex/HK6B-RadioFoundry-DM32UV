@@ -583,7 +583,7 @@ static void test_hk6b_v04_to_v05(void)
         settings_t old, s;
         settings_stats_t st;
 
-        CHECK(sizeof(settings_t) == 432);
+        CHECK(sizeof(settings_t) == 456);	// HK6B P131: + Air Band (24 bytes)
     CHECK(SETTINGS_LAYOUT == 1);
     CHECK(SETTINGS_PAGES == 2);
     CHECK(SETTINGS_PAGE_BYTES == 236);
@@ -745,7 +745,7 @@ static void test_settings_power_levels(void)
 		settings_get_stats(&st);
 		CHECK(st.load == SETTINGS_LOADED && s.squelch == 3);
 		CHECK(s.vfo_power == SETTINGS_UNSET8 && s.vfo2_power == SETTINGS_UNSET8 &&
-		      s.master_power == SETTINGS_UNSET8 && s.aprs_power == 0 && s.power_levels == 5);
+		      s.master_power == SETTINGS_UNSET8 && s.aprs_power == 5 && s.power_levels == 5);	// HK6B P131 R2: H
 	}
 	power_record(1, 5);
 	settings_read(&s);
@@ -758,6 +758,49 @@ static void test_settings_power_levels(void)
 	boot();
 	settings_read(&s);
 	CHECK(s.master_power == 1 && s.vfo_power == SETTINGS_UNSET8 && s.power_levels == 5);
+}
+
+// HK6B P131 R2: APRS power "as channel" (0) in a record from before becomes the highest level (H) once; a level chosen
+// is kept, and "as channel" chosen afterwards (the flag set) stays
+static void aprs_power_record(uint8_t aprs_power, uint8_t flags)
+{
+	settings_t old;
+	settings_defaults(&old);
+	old.aprs_power = aprs_power;
+	old.hk6b_flags = flags;
+	sim_flash_create(FLASH_SIZE, &map);
+	put_record(&map, 0, 0, 1, SETTINGS_LAYOUT | (1u << SETTINGS_PAGE_SHIFT),
+		   (uint16_t)(sizeof(settings_t) - SETTINGS_PAGE_BYTES), (const uint8_t *)&old + SETTINGS_PAGE_BYTES, true,
+		   true);
+	put_record(&map, 0, 1, 2, SETTINGS_LAYOUT, SETTINGS_PAGE_BYTES, &old, true, true);
+	boot();
+}
+
+static void test_settings_hk6b_aprs_power(void)
+{
+	settings_t s;
+
+	settings_defaults(&s);
+	CHECK(s.aprs_power == board.power_count && s.hk6b_flags == 0);
+	aprs_power_record(0, 0);		// as channel, from before R2
+	settings_read(&s);
+	CHECK(s.aprs_power == board.power_count && (s.hk6b_flags & SETTINGS_HK6B_APRS_POWER_H));
+	aprs_power_record(2, 0);		// a level chosen before R2: kept
+	settings_read(&s);
+	CHECK(s.aprs_power == 2 && (s.hk6b_flags & SETTINGS_HK6B_APRS_POWER_H));
+	aprs_power_record(0, SETTINGS_HK6B_APRS_POWER_H);	// as channel chosen after R2: kept
+	settings_read(&s);
+	CHECK(s.aprs_power == 0);
+	// The move is saved with the next save, and not done again
+	aprs_power_record(0, 0);
+	settings_t *w = settings_begin();
+	w->aprs_power = 0;			// as channel chosen again (the APRS settings also set the flag)
+	w->hk6b_flags |= SETTINGS_HK6B_APRS_POWER_H;
+	settings_end(1);
+	CHECK(settings_flush());
+	boot();
+	settings_read(&s);
+	CHECK(s.aprs_power == 0);
 }
 
 // hal_flash_map_end: where a map's highest area ends, so a driver can refuse a map its chip is too small for
@@ -1033,7 +1076,7 @@ static void test_settings_layout(void)
 		{ offsetof(settings_t, sig_fm), 403 },
 		{ offsetof(settings_t, reserved11), 406 },
 	};
-	CHECK(sizeof(settings_t) == 432);
+	CHECK(sizeof(settings_t) == 456);	// HK6B P131: + Air Band (24 bytes)
     CHECK(SETTINGS_LAYOUT == 1);
     CHECK(SETTINGS_PAGES == 2);
     CHECK(SETTINGS_PAGE_BYTES == 236);
@@ -1507,6 +1550,7 @@ int main(void)
     test_hk6b_fm_migration();
         test_settings_gateway_upgrade();
 	test_settings_power_levels();
+	test_settings_hk6b_aprs_power();
 	test_settings_bad_records();
 	test_settings_worn_sector();
 	test_write_across_sectors();

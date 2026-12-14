@@ -26,6 +26,9 @@ static uint8_t ui_theme;
 
 static uint8_t ui_accent;	// UI_ACCENT_*
 static bool ui_strip_fill;
+#if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
+static bool hk_classic;		// HK6B P132: Settings > Display > Classic Home (ui_hk6b_classic_set)
+#endif
 
 // The highlight color over the theme's own (Settings > Display), one shade per color for both the filled status strip
 // (reverse video: the color as background, text and icons black) and the focus highlight (black text), so the two
@@ -162,6 +165,15 @@ void ui_accent_set(uint8_t accent)
 {
 	ui_accent = accent;
 	ui_theme_set(ui_theme);
+}
+
+void ui_hk6b_classic_set(bool classic)
+{
+#if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
+	hk_classic = classic;
+#else
+	(void)classic;
+#endif
 }
 
 void ui_strip_set(bool filled)
@@ -1665,23 +1677,13 @@ static bool dmr_call_screen(const radio_view_t *v)
 // during the reply window. Icons, not words, so a small display keeps room for the label (#336)
 static bool ui_st_dmr_off;		// ui_state_t.dmr_off of the frame being drawn
 
-static void draw_talk_dmr(const radio_view_t *v, bool label_first)
+// HK6B P132: the talk line's text and color, for Home's talk line and the HK6B Home's (hk6b_home): the same words
+static color_t talk_dmr_text(const radio_view_t *v, bool label_first, size_t room, char *buf, size_t cap)
 {
-	const ui_layout_t *L = &ui_layout;
-	const font_t *f = L->medium;
 	const radio_dmr_view_t *d = &v->dmr;
-	char buf[88], fit[48];
 	sbuf_t b;
 	color_t c = ui_col.fg;
-
-	int w = gfx_width();
-	// the reply window's icon inverted, so it stands out on a monochrome display as well. No space after either icon,
-	// on purpose: the glyph's own blank column (or the inverted cell) sets it apart, and the space is one more
-	// character of the label on a small display
-	int x = d->reply_active ? gfx_text_bg(f, 0, L->talk_y, GLYPH_REPLY, ui_col.bg, ui_col.warn)
-		: gfx_text(f, 0, L->talk_y, GLYPH_ARROW, ui_col.dim);
-	size_t room = x < w ? (size_t)((w - x) / f->w) : 0;
-	sb_init(&b, buf, sizeof buf);
+	sb_init(&b, buf, cap);
 	if (v->ch.kind != CODEPLUG_KIND_NONE && !codeplug_kind_built(v->ch.kind)) {
 		// a mode this build doesn't run: its record's DMR fields are only a safe stand-in
 		sb_str(&b, TR(WHY_MODE_NOT_IN_BUILD, "Mode: not in this build"));
@@ -1710,6 +1712,24 @@ static void draw_talk_dmr(const radio_view_t *v, bool label_first)
 		// and last without the reply seconds (the hint still says the reply is on)
 		sb_talk_alts(&b, d->target_id, d->target_private, d->target_name, secs, room, label_first);
 	}
+	return c;
+}
+
+static void draw_talk_dmr(const radio_view_t *v, bool label_first)
+{
+	const ui_layout_t *L = &ui_layout;
+	const font_t *f = L->medium;
+	const radio_dmr_view_t *d = &v->dmr;
+	char buf[88], fit[48];
+
+	int w = gfx_width();
+	// the reply window's icon inverted, so it stands out on a monochrome display as well. No space after either icon,
+	// on purpose: the glyph's own blank column (or the inverted cell) sets it apart, and the space is one more
+	// character of the label on a small display
+	int x = d->reply_active ? gfx_text_bg(f, 0, L->talk_y, GLYPH_REPLY, ui_col.bg, ui_col.warn)
+		: gfx_text(f, 0, L->talk_y, GLYPH_ARROW, ui_col.dim);
+	size_t room = x < w ? (size_t)((w - x) / f->w) : 0;
+	color_t c = talk_dmr_text(v, label_first, room, buf, sizeof buf);
 	// Too wide: the shorter alternate (a talkgroup's label cut, then dropped; a contact its ID), never a smaller font
 	gfx_text_fit(f, buf, w - x, fit, sizeof fit);
 	gfx_text(f, x, L->talk_y, fit, c);
@@ -2684,7 +2704,691 @@ static void hk6b_fm_home(const radio_view_t *v, const ui_state_t *s)
 }
 #endif
 
-void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
+#if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
+// --- HK6B P132: Home in the Air Band app's look (docs: P132 in LEEME-HK6B) ---
+// The same view and the same words as the classic Home, drawn as the Air Band app draws: a band row with chips, a
+// panel with the channel and the frequency on seven segments, a state pill and a live signal meter, tiles with the
+// channel's settings, and below them the classic activity (draw_activity: the last calls, the NXDN card and history,
+// the TX timer, why TX is refused) in the room left. Only the drawing changes: nothing here sends a request. Light
+// and high contrast themes, large text, trunked systems and modes this build doesn't run keep the classic Home.
+
+static bool hk_es(void)
+{
+	const char *c = lang_code(lang_current());
+	return c != NULL && c[0] == 'e' && c[1] == 's';
+}
+#define HK_L(en, sp)	(hk_es() ? (sp) : (en))
+
+static color_t K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN, K_BG;
+
+static bool hk6b_home_on(const radio_view_t *v, const ui_state_t *s)
+{
+	if (hk_classic || !hk6b_home_cards() || s->large_text)
+		return false;
+	if (v->ch.kind != CODEPLUG_KIND_NONE && !codeplug_kind_built(v->ch.kind))
+		return false;
+#if CONFIG_DMR_TRUNK
+	if (v->t3.sys != 0)
+		return false;
+#endif
+#if CONFIG_P25_TRUNK
+	if (v->ch.kind == CODEPLUG_KIND_P25_TRUNK)
+		return false;
+#endif
+	return true;
+}
+
+static void hk6b_home_colors(void)
+{
+	if (ui_theme == UI_THEME_NIGHT) {
+		K_BG = ui_col.bg;
+		K_WHITE = K_AMBER = K_RED = K_CYAN = ui_col.fg;
+		K_DIM = K_GREEN = ui_col.dim;
+		K_LINE = K_GHOST = ui_col.line;
+		K_PANEL = ui_col.idle;
+		return;
+	}
+	K_BG = RGB565(0, 0, 0);
+	K_WHITE = RGB565(255, 255, 255);
+	K_DIM = RGB565(168, 168, 168);
+	K_AMBER = RGB565(240, 168, 0);
+	K_GREEN = RGB565(40, 184, 72);
+	K_RED = RGB565(224, 32, 32);
+	K_PANEL = RGB565(0x10, 0x1A, 0x26);
+	K_LINE = RGB565(0x2C, 0x50, 0x6E);
+	K_GHOST = RGB565(0x30, 0x22, 0x04);
+	K_CYAN = RGB565(0x25, 0xC9, 0xFF);
+}
+
+// Seven segments (a..g bits 0..6), as the Air Band app's
+static const uint8_t hk_seg_digit[10] = { 0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F };
+
+static void hk_seg(int x, int y, int w, int h, int t, uint8_t on, color_t c)
+{
+	const int hh = h / 2, sv = hh - t - t / 2;
+	const int16_t s[7][4] = {
+		{ (int16_t)(x + t + 1), (int16_t)y, (int16_t)(w - 2 * t - 2), (int16_t)t },
+		{ (int16_t)(x + w - t), (int16_t)(y + t + 1), (int16_t)t, (int16_t)(sv - 2) },
+		{ (int16_t)(x + w - t), (int16_t)(y + hh + t / 2 + 2), (int16_t)t, (int16_t)(sv - 2) },
+		{ (int16_t)(x + t + 1), (int16_t)(y + h - t), (int16_t)(w - 2 * t - 2), (int16_t)t },
+		{ (int16_t)x, (int16_t)(y + hh + t / 2 + 2), (int16_t)t, (int16_t)(sv - 2) },
+		{ (int16_t)x, (int16_t)(y + t + 1), (int16_t)t, (int16_t)(sv - 2) },
+		{ (int16_t)(x + t + 1), (int16_t)(y + hh - t / 2), (int16_t)(w - 2 * t - 2), (int16_t)t },
+	};
+	for (int i = 0; i < 7; i++)
+		gfx_fill(s[i][0], s[i][1], s[i][2], s[i][3], (on >> i) & 1u ? c : K_GHOST);
+}
+
+// Six digits as 000.000 (d: '0'..'9', ' ' off, '-' a dash), centered on cx; returns the right edge
+static int hk_freq7(int cx, int y, int dw, int dh, const char *d, color_t c)
+{
+	const int t = dw / 5 > 3 ? dw / 5 : 3, gap = dw / 4, dot = t + 4;
+	int x = cx - (6 * dw + 5 * gap + dot) / 2;
+	for (int i = 0; i < 6; i++) {
+		uint8_t on = d[i] == '-' ? 0x40u : d[i] == ' ' ? 0u : hk_seg_digit[(uint8_t)(d[i] - '0') % 10u];
+		hk_seg(x, y, dw, dh, t, on, c);
+		x += dw + gap;
+		if (i == 2) {
+			gfx_fill(x - gap / 2 - t / 2, y + dh - t, t, t, c);
+			x += dot;
+		}
+	}
+	return x - gap;
+}
+
+static int hk_chip(const font_t *f, int x, int y, int h, const char *s, color_t fg, color_t bg, bool outline)
+{
+	const int w = gfx_text_width(f, s) + 10;
+	if (outline) {
+		gfx_rect(x, y, w, h, bg);
+		gfx_text(f, x + 5, y + (h - f->h) / 2, s, fg);
+	} else {
+		gfx_round_fill(x, y, w, h, bg);
+		gfx_text_bg(f, x + 5, y + (h - f->h) / 2, s, fg, bg);
+	}
+	return w;
+}
+
+// A tile: its title small and dim, its value under it (amber: a temporary change)
+static void hk_tile(int x, int y, int w, int h, const char *title, const char *value, color_t vc)
+{
+	char fit[24];
+	gfx_fill(x, y, w, h, K_PANEL);
+	gfx_rect(x, y, w, h, K_LINE);
+	const font_t *t = ui_layout.tiny;
+	gfx_text_fit(t, title, w - 8, fit, sizeof fit);
+	gfx_text_bg(t, x + 5, y + 1, fit, K_DIM, K_PANEL);
+	const font_t *f = gfx_text_width(ui_layout.small, value) <= w - 10 ? ui_layout.small : t;
+	gfx_text_fit(f, value, w - 10, fit, sizeof fit);
+	gfx_text_bg(f, x + 5, y + h - f->h - 1, fit, vc, K_PANEL);
+}
+
+static color_t hk_mode_color(const radio_view_t *v)
+{
+	if (v->am)
+		return K_GREEN;
+	switch (v->ch.mode) {
+	case RADIO_MODE_DMR: return K_CYAN;
+	case RADIO_MODE_FM: return K_GREEN;
+	default: return K_AMBER;	// NXDN, P25
+	}
+}
+
+// The band row: the zone (or VFO) left, the mode and the position (or the step) as chips right
+static void __attribute__((noinline)) hk_band_row(const radio_view_t *v, int y, bool s_dmon, bool s_priv)
+{
+	const font_t *tiny = ui_layout.tiny, *small = ui_layout.small;
+	const int W = gfx_width();
+	char r[16], fit[32];
+	sbuf_t b;
+	sb_init(&b, r, sizeof r);
+	if (v->vfo) {
+		uint32_t st = v->vfo_step_hz;
+		sb_u32(&b, st / 1000u, 1);
+		if (st % 1000u) {
+			sb_chr(&b, '.');
+			sb_u32(&b, (st % 1000u) / 10u, 2);
+			if (b.p[-1] == '0') { b.p[-1] = 0; b.p--; }
+		}
+		sb_str(&b, "k");
+	} else if (v->zone_size) {
+		sb_u32(&b, v->zone_pos + 1u, 1);
+		sb_chr(&b, '/');
+		sb_u32(&b, v->zone_size, 1);
+	}
+	int x = W - 3;
+	if (r[0]) {
+		x -= gfx_text_width(tiny, r) + 10;
+		hk_chip(tiny, x, y, 17, r, K_CYAN, K_CYAN, true);
+		x -= 3;
+	}
+	const char *m = mode_word(v);
+	x -= gfx_text_width(tiny, m) + 10;
+	hk_chip(tiny, x, y, 17, m, K_BG, hk_mode_color(v), false);
+#if CONFIG_DMR
+	if (v->ch.mode == RADIO_MODE_DMR) {
+		// What is on besides the channel: privacy, the digital monitor, roaming (the classic chips' words)
+		const char *on[3];
+		int n = 0;
+		if (s_priv)
+			on[n++] = TR(HOME_CHIP_PRIVACY, "Priv");
+		if (s_dmon)
+			on[n++] = TR(HOME_CHIP_DMON, "DMon");
+#if CONFIG_DMR_ROAMING
+		if (v->roam.state != RROAM_STATE_OFF)
+			on[n++] = v->roam.state == RROAM_STATE_LOCKED ? TR(HOME_CHIP_ROAM_LOCK, "Lock") : v->roam.weak ?
+				TR(HOME_CHIP_ROAM_WEAK, "Roam?") : TR(HOME_CHIP_ROAM, "Roam");
+#endif
+		for (int i = 0; i < n; i++) {
+			x -= gfx_text_width(tiny, on[i]) + 10 + 3;
+			hk_chip(tiny, x, y, 17, on[i], K_AMBER, K_AMBER, true);
+		}
+	}
+#endif
+	// the zone's name, or VFO: the small font, the tiny one when it doesn't fit
+	const char *zn = v->vfo ? "VFO" : v->zone_name;
+	const font_t *zf = gfx_text_width(small, zn) <= x - 8 ? small : tiny;
+	gfx_text_fit(zf, zn, x - 8, fit, sizeof fit);
+	gfx_text(zf, 3, y + (17 - zf->h) / 2, fit, v->vfo ? K_AMBER : K_CYAN);
+}
+
+// The digits for hz as 000.000, and the 10 Hz digits past them ("50" for 146.5125), "" when none
+static void hk_hz_digits(uint32_t hz, char d[7], char rest[4])
+{
+	uint32_t khz = hz / 1000u, sub = (hz % 1000u) / 10u;
+	for (int i = 5; i >= 0; i--) {
+		d[i] = (char)('0' + khz % 10u);
+		khz /= 10u;
+	}
+	if (d[0] == '0')
+		d[0] = ' ';
+	d[6] = 0;
+	rest[0] = 0;
+	if (sub) {
+		rest[0] = (char)('0' + sub / 10u);
+		rest[1] = (char)('0' + sub % 10u);
+		rest[2] = 0;
+	}
+}
+
+#if CONFIG_AIR
+// A played NXDN or P25 call is coming in: its card (hk6b_air_card) has the room
+static bool __attribute__((noinline)) hk_air_played(const radio_view_t *v)
+{
+	air_call_t ac;
+	return air_call(v, &ac) && ac.played;
+}
+#endif
+
+// The panel's row of the channel's number ("3" amber) and name, in the largest font the name fits
+static void __attribute__((noinline)) hk_name_row(const radio_view_t *v, int x0, int pw, int yy, int name_h)
+{
+	const ui_layout_t *L = &ui_layout;
+	const font_t *small = L->small, *med = L->medium;
+	char buf[12], fit[40];
+	sbuf_t b;
+	sb_init(&b, buf, sizeof buf);
+	sb_u32(&b, v->channel_number, 1);
+	int cw = hk_chip(small, x0 + 4, yy + (name_h - small->h - 4) / 2, small->h + 4, buf, K_AMBER, K_AMBER, true);
+	int nx = x0 + 4 + cw + 6, avail = x0 + pw - 4 - nx - (v->temporary ? small->w : 0);
+	const font_t *nf = gfx_text_width(L->large, v->ch.name) <= avail ? L->large :
+		gfx_text_width(med, v->ch.name) <= avail ? med : small;
+	gfx_text_fit(nf, v->ch.name, avail, fit, sizeof fit);
+	int ex = gfx_text_bg(nf, nx, yy + name_h - nf->h, fit, K_WHITE, K_PANEL);
+	if (v->temporary)
+		gfx_text_bg(small, ex + 2, yy + name_h - small->h, GLYPH_DOT, K_AMBER, K_PANEL);
+}
+
+// The frequency on seven segments: typed digits, else RX (TX in red while transmitting); more typed digits than six
+// as text
+static void __attribute__((noinline)) hk_freq_row(const radio_view_t *v, const ui_state_t *s, int x0, int pw, int yy,
+						   int dw, int dh)
+{
+	const font_t *tiny = ui_layout.tiny, *large = ui_layout.large;
+	const int W = gfx_width();
+	const bool tx = v->state == RS_TX;
+	const color_t fc = tx ? K_RED : K_AMBER;
+	char d[UI_ENTRY_MAX + 8], rest[4];
+	if (s->entry && s->entry_len > 6) {
+		home_entry_text(s, d, sizeof d);
+		gfx_text_bg(large, x0 + (pw - gfx_text_width(large, d)) / 2, yy + (dh - large->h) / 2, d, K_AMBER, K_PANEL);
+		return;
+	}
+	if (s->entry) {
+		for (int i = 0; i < 6; i++)
+			d[i] = i < s->entry_len ? s->entry_digits[i] : '-';
+		d[6] = 0;
+		rest[0] = 0;
+	} else {
+		hk_hz_digits(tx ? v->ch.tx_hz : v->ch.rx_hz, d, rest);
+	}
+	int rx = hk_freq7(W / 2 - 12, yy, dw, dh, d, fc);
+	gfx_text_bg(tiny, x0 + pw - 4 - gfx_text_width(tiny, "MHz"), yy + dh - tiny->h, "MHz", K_DIM, K_PANEL);
+	if (rest[0])
+		gfx_text_bg(ui_layout.small, rx + 3, yy, rest, fc, K_PANEL);
+}
+
+// The line under the digits: what typing does, or the TX side when it isn't the RX frequency ("" none)
+static color_t __attribute__((noinline)) hk_info_text(const radio_view_t *v, const ui_state_t *s, char *info, size_t cap)
+{
+	sbuf_t b;
+	const bool tx = v->state == RS_TX;
+	sb_init(&b, info, cap);
+	if (s->entry) {
+		sb_str(&b, HK_L("0-9 type it, OK tunes", "0-9 teclea, OK sintoniza"));
+	} else if (v->ch.rx_only) {
+		sb_str(&b, TR(WORD_RX_ONLY, "RX only"));
+		return K_AMBER;
+	} else if (v->ch.tx_hz == 0) {
+		sb_str(&b, TR(HOME_STATE_NO_TX_FREQ, "No TX frequency"));
+		return K_AMBER;
+	} else if (v->ch.tx_hz != v->ch.rx_hz) {
+		sb_str(&b, tx ? "RX " : "TX ");
+		sb_freq(&b, tx ? v->ch.rx_hz : v->ch.tx_hz);
+		sb_str(&b, " ");
+		sb_split(&b, v->ch.rx_hz, v->ch.tx_hz);
+	}
+	return K_DIM;
+}
+
+// Who PTT talks to on a digital channel: the same words as the classic talk line
+static void __attribute__((noinline)) hk_talk_row(const radio_view_t *v, const ui_state_t *s, int x0, int pw, int yy)
+{
+	const font_t *med = ui_layout.medium;
+	char t[88], fit[48];
+	color_t c = K_WHITE;
+	// the reply window's icon inverted, as on the classic talk line
+	int ax = v->ch.mode == RADIO_MODE_DMR && v->dmr.reply_active ?
+		gfx_text_bg(med, x0 + 4, yy, GLYPH_REPLY, K_BG, K_AMBER) :
+		gfx_text_bg(med, x0 + 4, yy, GLYPH_ARROW, K_CYAN, K_PANEL);
+	int room = x0 + pw - 4 - ax;
+	t[0] = 0;
+#if CONFIG_DMR
+	if (v->ch.mode == RADIO_MODE_DMR) {
+		c = talk_dmr_text(v, s->label_first, room > 0 ? (size_t)(room / med->w) : 0, t, sizeof t) == ui_col.warn ?
+			K_AMBER : K_WHITE;
+	}
+#else
+	(void)s;
+#endif
+	sbuf_t b;
+	sb_init(&b, t + strlen(t), sizeof t - strlen(t));
+#if CONFIG_NXDN
+	if (v->ch.mode == RADIO_MODE_NXDN) {
+		if ((v->nxdn.flags & RADIO_NXDN_TALK_UNIT) == 0)
+			sb_str(&b, "TG ");
+		sb_u32(&b, v->nxdn.talk, 1);
+	}
+#endif
+#if CONFIG_P25
+	if (v->ch.mode == RADIO_MODE_P25) {
+		if ((v->p25.flags & RADIO_P25_TALK_UNIT) == 0)
+			sb_str(&b, "TG ");
+		sb_u32(&b, v->p25.talk, 1);
+	}
+#endif
+	gfx_text_fit(med, t, room, fit, sizeof fit);
+	gfx_text_bg(med, ax, yy, fit, c, K_PANEL);
+}
+
+// The panel: the channel's number and name (the VFO: none), the frequency on seven segments, the TX side, and on a
+// digital channel who PTT talks to. A call's card (NXDN, P25, DMR) takes the talk line's and the TX side's room.
+// Returns the panel's bottom
+static int __attribute__((noinline)) hk_panel(const radio_view_t *v, const ui_state_t *s, int y)
+{
+	const ui_layout_t *L = &ui_layout;
+	const int x0 = 2, pw = gfx_width() - 4;
+	bool digital = v->ch.mode != RADIO_MODE_FM, card = false;
+#if CONFIG_AIR
+	if (digital && v->state == RS_RX && hk_air_played(v))
+		digital = false, card = true;	// the card has the frequency too
+#endif
+#if CONFIG_DMR
+	if (dmr_call_screen(v))
+		digital = false, card = !v->vfo;	// the card says who talks and to whom (the VFO keeps its TX line)
+#endif
+	char info[32];
+	color_t lc = hk_info_text(v, s, info, sizeof info);
+	const bool has_info = info[0] != 0 && !card;
+	const bool big = v->vfo || s->entry;
+	const int name_h = L->large->h, dh = big ? 42 : 34, dw = big ? 23 : 20;
+	const int ph = 5 + (big ? 0 : name_h + 4) + dh + 5 + (has_info ? L->tiny->h + 4 : 0) +
+		(digital ? L->medium->h + 4 : 0);
+	gfx_fill(x0, y, pw, ph, K_PANEL);
+	gfx_rect(x0, y, pw, ph, K_LINE);
+	int yy = y + 5;
+	if (!big) {
+		hk_name_row(v, x0, pw, yy, name_h);
+		yy += name_h + 4;
+	}
+	hk_freq_row(v, s, x0, pw, yy, dw, dh);
+	yy += dh + 5;
+	if (has_info) {
+		char fit[32];
+		gfx_text_fit(L->tiny, info, pw - 8, fit, sizeof fit);
+		gfx_text_bg(L->tiny, x0 + 5, yy, fit, lc, K_PANEL);
+		yy += L->tiny->h + 4;
+	}
+	if (digital)
+		hk_talk_row(v, s, x0, pw, yy);
+	return y + ph;
+}
+
+// The state pill and the signal meter: 12 segments, -125 to -65 dBm, as the Air Band app's
+static int __attribute__((noinline)) hk_state_row(const radio_view_t *v, const ui_state_t *s, int y)
+{
+	const font_t *tiny = ui_layout.tiny, *small = ui_layout.small;
+	const int W = gfx_width();
+	const char *st;
+	color_t bg, fg = K_BG;
+	if (v->state == RS_TX) {
+		st = v->aprs_tx ? "APRS" : TR(STATE_TALKING, "TALKING");
+#if CONFIG_DMR
+		if (!v->aprs_tx && v->ch.mode == RADIO_MODE_DMR) {
+			switch (v->dmr.state) {
+			case RDMR_TX_WAIT: st = v->dmr.rmo && !v->dmr.repeater_up ? TR(CALL_STATE_WAKING_RPT, "WAKING RPT") :
+				TR(CALL_STATE_WAITING, "WAITING"); break;
+			case RDMR_TX_PERMIT: st = TR(CALL_STATE_ADMITTED, "ADMITTED"); break;
+			case RDMR_TX_ENDING: st = TR(CALL_STATE_ENDING, "ENDING"); break;
+			default: break;
+			}
+		}
+#endif
+		bg = K_RED;
+		fg = ui_theme == UI_THEME_NIGHT ? K_BG : K_WHITE;	// night: every bright color is the one red
+	} else if (v->state == RS_TX_DENIED) {
+		st = "NO TX";
+		bg = K_AMBER;
+	} else if (v->monitor) {
+		st = "MONITOR";
+		bg = K_AMBER;
+	} else if (v->state == RS_RX) {
+		st = HK_L("RECEIVING", "RECIBIENDO");
+		bg = K_GREEN;
+	} else if (s->scanning) {
+		st = HK_L("SCANNING", "ESCANEO");
+		bg = K_CYAN;
+	} else {
+		st = HK_L("LISTENING", "ESCUCHA");
+		bg = K_LINE;
+		fg = K_WHITE;
+	}
+	const int h = small->h + 6, pw = 100;
+	char fit[20], dbm[12];
+	gfx_round_fill(2, y, pw, h, bg);
+	gfx_text_fit(small, st, pw - 6, fit, sizeof fit);
+	gfx_text_bg(small, 2 + (pw - gfx_text_width(small, fit)) / 2, y + 3, fit, fg, bg);
+	const int seg = 12, mx = pw + 8, sw = (W - 2 - mx) / seg, sh = 9;
+	// Always the live reading, as in the Air Band app (the noise floor when nothing is heard); transmitting: dark
+	const bool txing = v->state == RS_TX;
+	int lit = txing ? 0 : (v->rssi_dbm + 125) / 5;
+	lit = lit < 0 ? 0 : lit > seg ? seg : lit;
+	for (int i = 0; i < seg; i++)
+		gfx_fill(mx + i * sw, y + 1, sw - 2, sh, i >= lit ? K_PANEL : i < 7 ? K_GREEN : i < 10 ? K_AMBER : K_RED);
+	sbuf_t b;
+	sb_init(&b, dbm, sizeof dbm);
+	if (txing) {
+		sb_mmss(&b, v->tx_elapsed_ms / 1000u);
+	} else {
+		sb_i32(&b, v->rssi_dbm);
+		sb_str(&b, " dBm");
+	}
+	gfx_text(tiny, W - 3 - gfx_text_width(tiny, dbm), y + h - tiny->h, dbm, v->state == RS_TX ? K_RED : K_WHITE);
+	gfx_text(tiny, mx, y + h - tiny->h, v->state == RS_TX ? "TX" : HK_L("SIGNAL", "SE\xD1" "AL"), K_DIM);
+	return y + h;
+}
+
+// The tiles: the channel's settings by mode, two to a row, amber where changed for now
+static int __attribute__((noinline)) hk_tiles(const radio_view_t *v, const ui_state_t *s, int y)
+{
+	const font_t *tiny = ui_layout.tiny, *small = ui_layout.small;
+	const int W = gfx_width(), tw = (W - 4 - 3) / 2, th = tiny->h + small->h + 3, x1 = 2, x2 = 2 + tw + 3;
+	// Digital: one row of three (the talk line is in the panel), the first two narrow
+	const int n1 = (W - 4 - 6) * 3 / 10, n3 = W - 4 - 6 - 2 * n1, nx2 = 2 + n1 + 3, nx3 = nx2 + n1 + 3;
+	char a[24], c2[24];
+	sbuf_t b;
+	const bool pw_temp = v->power != channel_power(v);
+	const char *pwr = ui_power_name(v->power, v->ch.tx_hz);
+	const char *t_pow = HK_L("POWER", "POTENCIA");
+	if (v->am || v->bcast) {
+		sb_init(&b, a, sizeof a);
+		sb_u32(&b, v->squelch, 1);
+		hk_tile(x1, y, tw, th, HK_L("RECEIVER", "RECEPTOR"), v->am ? "AM" : "FM", K_WHITE);
+		hk_tile(x2, y, tw, th, "SQUELCH", a, K_WHITE);
+		return y + th;
+	}
+	switch (v->ch.mode) {
+#if CONFIG_DMR
+	case RADIO_MODE_DMR: {
+		// The digital monitor, privacy and roaming are chips on the band row (hk_band_row)
+		const bool ts_t = (v->temp & RADIO_TEMP_TS) != 0, cc_t = (v->temp & RADIO_TEMP_CC) != 0;
+		sb_init(&b, a, sizeof a);
+		sb_str(&b, "TS");
+		sb_u32(&b, v->dmr.ts ? v->dmr.ts : v->ch.timeslot, 1);
+		hk_tile(x1, y, n1, th, "SLOT", a, ts_t ? K_AMBER : K_WHITE);
+		sb_init(&b, c2, sizeof c2);
+		sb_str(&b, "CC");
+		sb_u32(&b, v->dmr.active ? v->dmr.cc : v->ch.color_code, 1);
+		hk_tile(nx2, y, n1, th, "COLOR", c2, cc_t ? K_AMBER : K_WHITE);
+		hk_tile(nx3, y, n3, th, t_pow, pwr, pw_temp ? K_AMBER : K_WHITE);
+		return y + th;
+	}
+#endif
+#if CONFIG_NXDN
+	case RADIO_MODE_NXDN:
+		sb_init(&b, a, sizeof a);
+		sb_u32(&b, v->nxdn.tx_ran, 1);
+		hk_tile(x1, y, n1, th, "RAN", a, K_WHITE);
+		hk_tile(nx2, y, n1, th, HK_L("RATE", "VELOC."),
+			(v->nxdn.flags & RADIO_NXDN_9600) != 0 ? "9600" : "4800", K_WHITE);
+		hk_tile(nx3, y, n3, th, t_pow, pwr, pw_temp ? K_AMBER : K_WHITE);
+		return y + th;
+#endif
+#if CONFIG_P25
+	case RADIO_MODE_P25:
+		sb_init(&b, a, sizeof a);
+		sb_hex(&b, v->p25.rx_nac, 3);
+		hk_tile(x1, y, tw, th, "NAC", a, K_WHITE);
+		hk_tile(x2, y, tw, th, t_pow, pwr, pw_temp ? K_AMBER : K_WHITE);
+		return y + th;
+#endif
+	default:
+		break;
+	}
+	// FM: the tones, the width, the power, the squelch
+	const bool tone_t = (v->temp & (RADIO_TEMP_TX_TONE | RADIO_TEMP_RX_TONE)) != 0;
+	const bool bw_t = (v->temp & RADIO_TEMP_BW) != 0;
+	sb_init(&b, a, sizeof a);
+	if (v->ch.tx_tone.type == TONE_NONE && v->ch.rx_tone.type == TONE_NONE) {
+		sb_str(&b, TR(CHIP_NO_TONE, "No tone"));
+	} else {
+		if (v->ch.tx_tone.type != TONE_NONE) {
+			if (v->ch.tx_tone.type == TONE_CTCSS)
+				sb_chr(&b, 'T');
+			sb_tone(&b, &v->ch.tx_tone);
+		}
+		bool differ = v->ch.rx_tone.type != v->ch.tx_tone.type || v->ch.rx_tone.value != v->ch.tx_tone.value;
+		if (v->ch.rx_tone.type != TONE_NONE && differ) {
+			if (v->ch.tx_tone.type != TONE_NONE)
+				sb_chr(&b, ' ');
+			sb_chr(&b, 'R');
+			sb_tone(&b, &v->ch.rx_tone);
+		}
+	}
+	hk_tile(x1, y, tw, th, HK_L("TONE", "TONO"), a, tone_t ? K_AMBER : K_WHITE);
+	hk_tile(x2, y, tw, th, HK_L("WIDTH", "ANCHO"), v->ch.bw == RADIO_BW_25K ? "25 kHz" : "12.5 kHz",
+		bw_t ? K_AMBER : K_WHITE);
+	y += th + 3;
+	sb_init(&b, c2, sizeof c2);
+	sb_u32(&b, v->squelch, 1);
+	hk_tile(x1, y, tw, th, t_pow, pwr, pw_temp ? K_AMBER : K_WHITE);
+	hk_tile(x2, y, tw, th, "SQUELCH", c2, (v->temp & RADIO_TEMP_SQUELCH) != 0 ? K_AMBER : K_WHITE);
+	return y + th;
+}
+
+#if CONFIG_DMR
+// A line of the HK6B call card: x, the card's width, under its bottom edge only
+static int hk_card_line(const font_t *f, int x, int y, int w, int y_end, const char *text, color_t c)
+{
+	char fit[48];
+	if (y + f->h > y_end)
+		return y;
+	gfx_text_fit(f, text, w, fit, sizeof fit);
+	gfx_text(f, x, y, fit, c);
+	return y + f->h;
+}
+
+// The DMR call (dmr_call_screen) as a card under the HK6B Home's top part: the same lines as draw_dmr_call, in the
+// same order. Receiving: the caller large, ID, slot and markers, the talker alias, the caller's position, where the
+// call goes (or why it isn't heard). Transmitting: the target, the TX frequency on the VFO, slot and code, the time
+static void __attribute__((noinline)) hk_dmr_card(const radio_view_t *v, const ui_state_t *s, int y)
+{
+	const ui_layout_t *L = &ui_layout;
+	const radio_dmr_view_t *d = &v->dmr;
+	const int x = 8, w = gfx_width() - 16, y_end = L->hint_y - 4;
+	char buf[48];
+	sbuf_t b;
+	const bool tx = v->state == RS_TX;
+	const color_t frame = tx ? K_RED : d->call.emergency ? K_AMBER : d->state == RDMR_RX ? K_GREEN : K_DIM;
+	if (s->banner.kind == UI_BANNER_NONE)
+		gfx_rect(2, y, gfx_width() - 4, y_end - y + 2, frame);	// a banner finds its top at a gap between lines
+	y += 4;
+	if (tx) {
+		sb_init(&b, buf, sizeof buf);
+		if (d->target_private && d->target_id != 0xFFFFFFu) {
+			sb_str(&b, TR(CALL_BODY_PRIVATE_ID, "Private "));
+			sb_u32(&b, d->target_id, 1);
+			y = hk_card_line(L->small, x, y, w, y_end, buf, K_DIM);
+		}
+		sb_init(&b, buf, sizeof buf);
+		sb_target_alts(&b, d->target_id, d->target_private, d->target_name, "");
+		y = hk_card_line(gfx_text_width(L->large, buf) <= w ? L->large : L->medium, x, y, w, y_end, buf, K_WHITE) + 2;
+		if (v->vfo) {
+			sb_init(&b, buf, sizeof buf);
+			sb_str(&b, "TX ");
+			sb_freq(&b, v->ch.tx_hz);
+			sb_str(&b, " MHz");
+			y = hk_card_line(L->small, x, y, w, y_end, buf, K_RED);
+		}
+		sb_init(&b, buf, sizeof buf);
+		sb_str(&b, "TS");
+		sb_u32(&b, d->ts, 1);
+		sb_str(&b, " CC");
+		sb_u32(&b, d->cc, 1);
+		sb_str(&b, d->target_private ? TR(CALL_BODY_TO_PRIVATE, " Private") : TR(CALL_BODY_TO_GROUP, " Group"));
+		if (d->rmo)
+			sb_str(&b, " RPT");
+		if (d->privacy)
+			sb_str(&b, " ENC");
+		y = hk_card_line(L->small, x, y, w, y_end, buf, K_DIM);
+		sb_init(&b, buf, sizeof buf);
+		sb_mmss(&b, v->tx_elapsed_ms / 1000u);
+		if (v->tot_s) {
+			sb_str(&b, TR(PART_OF, " of "));
+			sb_mmss(&b, v->tot_s);
+		}
+		hk_card_line(L->small, x, y, w, y_end, buf, K_WHITE);
+		return;
+	}
+	sb_init(&b, buf, sizeof buf);
+	sb_caller(&b, &d->call);
+	const font_t *big = gfx_text_width(L->large, buf) <= w ? L->large : L->medium;
+	y = hk_card_line(big, x, y, w, y_end, buf,
+			 d->call.emergency ? K_AMBER : d->state == RDMR_RX ? K_WHITE : K_DIM);
+	sb_init(&b, buf, sizeof buf);
+	if (d->call.src_name[0] != '\0') {
+		sb_str(&b, "ID ");
+		sb_u32(&b, d->call.src, 1);
+		sb_chr(&b, ' ');
+	}
+	sb_str(&b, "TS");
+	sb_u32(&b, d->rx_ts ? d->rx_ts : d->ts, 1);
+	if (d->hear_all && d->rx_cc != d->cc) {
+		sb_str(&b, " CC");
+		sb_u32(&b, d->rx_cc, 1);
+	}
+	if (d->late_entry)
+		sb_str(&b, TR(CALL_CHIP_LATE, " late"));
+	if (d->call.encrypted)
+		sb_str(&b, " ENC");
+	if (d->call.emergency)
+		sb_str(&b, TR(CALL_CHIP_EMERGENCY, " EMERGENCY"));
+	y = hk_card_line(L->small, x, y, w, y_end, buf, d->call.emergency ? K_AMBER : K_DIM);
+	if (d->alias[0] != '\0' && s->alias_show) {
+		char lines[2][64];
+		sb_init(&b, buf, sizeof buf);
+		sb_chr(&b, '"');
+		sb_str(&b, d->alias);
+		sb_chr(&b, '"');
+		int room = (y_end - y) / L->small->h - 1;	// where the call goes stays
+		int n = wrap_lines(L->small, buf, w, room >= 2 ? 2 : 1, lines, false);
+		for (int i = 0; i < n; i++)
+			y = hk_card_line(L->small, x, y, w, y_end, lines[i], K_CYAN);
+	}
+	if (d->call.gps_valid) {
+		sb_init(&b, buf, sizeof buf);
+		if (d->call.gps_range) {
+			sb_range(&b, d->call.gps_dist_m, d->call.gps_bearing);
+		} else {
+			sb_degrees(&b, d->call.gps_lat);
+			sb_chr(&b, ' ');
+			sb_degrees(&b, d->call.gps_lon);
+		}
+		y = hk_card_line(L->small, x, y, w, y_end, buf, K_WHITE);
+	}
+	const char *why = d->state == RDMR_RX_OTHER ? (d->call.encrypted ?
+		TR(CALL_WHY_ENCRYPTED, "Encrypted: not played") :
+		TR(CALL_WHY_OTHER_TG, "Other TG: not played")) : !d->codec ? TR(WHY_NO_CODEC, "No codec: voice off") :
+			NULL;
+	if (why != NULL) {
+		hk_card_line(L->small, x, y, w, y_end, why, K_AMBER);
+	} else {
+		sb_init(&b, buf, sizeof buf);
+		sb_call_dst(&b, &d->call);
+		hk_card_line(L->medium, x, y, w, y_end, buf, K_WHITE);
+	}
+}
+#endif
+
+// Above the classic activity: every part drawn here; returns where the activity starts
+static int __attribute__((noinline)) hk6b_home_top(const radio_view_t *v, const ui_state_t *s)
+{
+	// A played NXDN or P25 call takes the tiles' room: its card (hk6b_air_card) shows who calls in full
+	bool tiles = true;
+#if CONFIG_AIR
+	if (v->state == RS_RX && hk_air_played(v))
+		tiles = false;
+#endif
+#if CONFIG_DMR
+	if (dmr_call_screen(v))
+		tiles = false;	// the call card (hk_dmr_card) takes their room
+#endif
+	hk6b_home_colors();
+	gfx_clear(K_BG);
+	{
+		// the panel's colors take palette entries first (16 at a time on this display), as in the Air Band app
+		const color_t pal[] = { K_PANEL, K_LINE, K_AMBER, K_GHOST, K_WHITE, K_DIM, K_GREEN, K_RED, K_CYAN };
+		for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++)
+			gfx_pixel((int)i, 0, pal[i]);
+	}
+	int y = ui_draw_top(v, s, NULL, NULL) + 3;
+	bool dmon = false, priv = false;
+#if CONFIG_DMR
+	dmon = v->dmr.hear_all || s->hear_all;
+	priv = s->privacy || v->dmr.privacy;
+#endif
+	hk_band_row(v, y, dmon, priv);
+	y += 21;
+	y = hk_panel(v, s, y) + 4;
+	y = hk_state_row(v, s, y) + 5;
+	if (tiles)
+		y = hk_tiles(v, s, y) + 4;
+	return y;
+}
+#endif
+
+// The classic Home (HK6B P132: ui_draw_home picks it or hk6b_home; apart, so neither adds to the other's stack)
+static void __attribute__((noinline)) ui_draw_home_classic(const radio_view_t *v, const ui_state_t *s)
 {
 #if CONFIG_DUAL_WATCH
 	if (s->dual.on) {
@@ -2725,6 +3429,86 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 	}
 	ui_draw_banner(s);
 	ui_draw_bottom(s, home_hint(v, s));
+}
+
+#if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
+// Whether the classic activity goes under the HK6B top part: not for a reception the state row's meter already shows
+// (an NXDN or P25 call keeps its card), nor for plain talking (the pill and the timer say it)
+static bool __attribute__((noinline)) hk_activity_wanted(const radio_view_t *v)
+{
+	bool meter = v->state == RS_RX || (v->state == RS_IDLE && v->monitor && v->ch.mode != RADIO_MODE_DMR);
+#if CONFIG_AIR
+	air_call_t ac;
+	if (meter && air_call(v, &ac))
+		meter = false;
+#endif
+	if (v->state == RS_TX && !v->aprs_tx && v->dtmf_digits[0] == 0 && !sending_data(v))
+		meter = true;
+	return !meter;
+}
+
+// HK6B P132: Home in the HK6B look (hk6b_home_top), the DMR call as its card (hk_dmr_card), else the classic activity
+// below it in the room left
+static void __attribute__((noinline)) hk6b_home_draw(const radio_view_t *v, const ui_state_t *s)
+{
+#if CONFIG_DMR
+	ui_st_dmr_off = s->dmr_off;
+	if (dmr_call_screen(v)) {
+		hk_dmr_card(v, s, hk6b_home_top(v, s));
+		ui_draw_hint(v->state == RS_TX ? (v->dmr.state == RDMR_TX_ENDING ?
+			TR(CALL_HINT_FINISHING, "Finishing the call") : TR(CALL_HINT_RELEASE_PTT, "Release PTT to stop")) :
+			v->dmr.state == RDMR_RX_OTHER ? TR(CALL_HINT_MON_DMON, "MON: digital monitor") :
+			TR(HINT_PTT_REPLIES, "PTT replies"), false);
+		ui_draw_banner(s);
+		if (s->toast != NULL)
+			ui_draw_hint(s->toast, true);
+		return;
+	}
+#endif
+	int ay = hk6b_home_top(v, s);
+	if (hk_activity_wanted(v) && ui_layout.hint_y - ay >= ui_layout.small->h) {
+		const int sy = ui_layout.activity_y, sh = ui_layout.activity_h;
+		ui_layout.activity_y = ay;
+		ui_layout.activity_h = ui_layout.hint_y - ay;
+		draw_activity(v, s);
+		ui_layout.activity_y = sy;
+		ui_layout.activity_h = sh;
+	}
+	ui_draw_banner(s);
+	ui_draw_bottom(s, home_hint(v, s));
+}
+
+// The HK6B look in every theme, as the Air Band app: the light and high contrast themes lend the dark theme's colors
+// for this Home only (the classic activity, the hint and the status strip draw with them too), night keeps its reds
+static void __attribute__((noinline)) hk6b_home(const radio_view_t *v, const ui_state_t *s)
+{
+	const uint8_t th = ui_theme;
+	if (th == UI_THEME_DARK || th == UI_THEME_NIGHT) {
+		hk6b_home_draw(v, s);
+		return;
+	}
+	const ui_colors_t keep = ui_col;
+	ui_theme_set(UI_THEME_DARK);
+	hk6b_home_draw(v, s);
+	ui_theme = th;
+	ui_col = keep;
+}
+#endif
+
+void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
+{
+#if defined(HK6B_FREQCOPY_DM32) && (CONFIG_AIR || CONFIG_DUAL_WATCH)
+	// Dual watch and the broadcast receiver keep their own Homes (the classic one picks them)
+	bool other = v->bcast;
+#if CONFIG_DUAL_WATCH
+	other = other || s->dual.on;
+#endif
+	if (!other && hk6b_home_on(v, s)) {
+		hk6b_home(v, s);
+		return;
+	}
+#endif
+	ui_draw_home_classic(v, s);
 }
 
 #if CONFIG_DUAL_WATCH

@@ -7570,6 +7570,10 @@ static const set_item_t s_display[] = {
 	LIST(TRN(SET_LABEL_HIGHLIGHT_COLOR, "Highlight color"), "accent", UI_SET_ACCENT, v_accent, n_accent),
 	TOGGLE(TRN(SET_LABEL_FILLED_STATUS_BAR, "Filled status bar"), "top line", UI_SET_STRIP),
 #endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
+	// HK6B P132: named in set_name (no catalog key): "Classic Home" / "Inicio clásico"
+	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "HK6B home screen style inicio clasico pantalla", UI_SET_HK6B_CLASSIC_HOME),
+#endif
 	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "accessibility", UI_SET_LARGE_TEXT),
 	TOGGLE(TRN(SET_LABEL_HINT_ROW, "Hint row"), "help", UI_SET_HINTS),
 #if CONFIG_DMR
@@ -7856,6 +7860,10 @@ static const char *set_name(const set_item_t *s, bool english)
 	if (s->id == UI_SET_HK6B_BP_KEY_2) return "BP slot 2";
 	if (s->id == UI_SET_HK6B_BP_KEY_3) return "BP slot 3";
 	if (s->id == UI_SET_HK6B_BP_KEY_4) return "BP slot 4";
+	if (s->id == UI_SET_HK6B_CLASSIC_HOME) {
+		const char *c = lang_code(lang_current());
+		return !english && c != NULL && c[0] == 'e' && c[1] == 's' ? "Inicio cl\xE1sico" : "Classic Home";
+	}
 #if CONFIG_KEY_ASSIGN
 	if (s->name == TR_NONE)
 		return key_label[s->id - UI_SET_KEY_FIRST];

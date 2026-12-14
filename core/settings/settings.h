@@ -275,8 +275,13 @@ typedef struct {
     uint16_t hk6b_air_last;
     uint16_t hk6b_air_fav[8];
     uint8_t hk6b_air_step;
-    uint8_t hk6b_air_reserved;	// 0
+    // HK6B P131 R2 (was hk6b_air_reserved, 0): SETTINGS_HK6B_APRS_POWER_H once aprs_power has been through the
+    // move from "as channel" to H (settings_load) or set by the APRS settings since; P132: SETTINGS_HK6B_HOME_CLASSIC
+    uint8_t hk6b_flags;
 } settings_t;
+
+#define SETTINGS_HK6B_APRS_POWER_H	0x01u
+#define SETTINGS_HK6B_HOME_CLASSIC	0x02u	// HK6B P132: Home in the classic look (Settings > Display)
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field

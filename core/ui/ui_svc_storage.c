@@ -318,6 +318,8 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return SETTINGS_FIELD(accent) & SETTINGS_ACCENT_COLOR;
 	case UI_SET_STRIP:
 		return (SETTINGS_FIELD(accent) & SETTINGS_ACCENT_PLAIN) == 0;
+	case UI_SET_HK6B_CLASSIC_HOME:
+		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_HOME_CLASSIC) != 0;
 	case UI_SET_UPDOWN_HOME:
 		return settings_updown_home_of(SETTINGS_FIELD(updown_home));
 	case UI_SET_LABEL_FIRST:
@@ -493,6 +495,12 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 		st = settings_begin();
 		st->ui_flags = (uint8_t)(value != 0 ? st->ui_flags & ~SETTINGS_UI_NO_VIBRATE :
 					 st->ui_flags | SETTINGS_UI_NO_VIBRATE);
+		settings_end(hal_millis());
+		return true;
+	case UI_SET_HK6B_CLASSIC_HOME:
+		st = settings_begin();
+		st->hk6b_flags = (uint8_t)(value ? st->hk6b_flags | SETTINGS_HK6B_HOME_CLASSIC :
+					   st->hk6b_flags & ~SETTINGS_HK6B_HOME_CLASSIC);
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_THEME:

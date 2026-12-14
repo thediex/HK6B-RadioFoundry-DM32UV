@@ -479,6 +479,9 @@ typedef enum {
 	// HK6B V05: Motorola BP key values for per-channel slots 2..4.
 	// Append-only UI IDs: do not renumber existing settings.
 	UI_SET_HK6B_BP_KEY_2, UI_SET_HK6B_BP_KEY_3, UI_SET_HK6B_BP_KEY_4,
+	// HK6B P132: Home in the classic look, 1 on; 0 (the default) the HK6B look (Settings > Display;
+	// settings_t.hk6b_flags SETTINGS_HK6B_HOME_CLASSIC)
+	UI_SET_HK6B_CLASSIC_HOME,
 	UI_SET_COUNT
 } ui_setting_t;
 

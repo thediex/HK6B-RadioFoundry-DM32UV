@@ -37,7 +37,12 @@
 #define RADIO_LED_DENY_STEP_MS	100
 #define RADIO_LED_DENY_STEPS	6
 #define RADIO_TOT_DEFAULT_S	180	// TX time-out
-#define RADIO_SQUELCH_DEFAULT	5
+// HK6B P131 R2: 2 for a radio never set (5 before: weak stations and digipeaters stayed shut; LRQ report). A level
+// chosen in Settings is kept. The carrier checks below keep level 5 (RADIO_SQUELCH_CARRIER)
+#define RADIO_SQUELCH_DEFAULT	2
+// The level the carrier checks use when the squelch is open (0): APRS's listen before keying, a digital carrier, the
+// hotspot's listen before talk. Level 5 as before P131 R2, so a lower default squelch keys APRS no later
+#define RADIO_SQUELCH_CARRIER	5
 #define RADIO_SQUELCH_MAX	9
 #define RADIO_VFO_STEP_HZ	12500
 

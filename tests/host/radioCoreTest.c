@@ -1217,7 +1217,7 @@ static void test_squelch(void)
 	rx_signal(thr, true);			// at the threshold: still closed
 	poll_for(50);
 	CHECK(sm.view.state == RS_IDLE);
-	rx_signal(thr - 10, true);
+	rx_signal(40, true);			// a strong carrier (HK6B P131 R2: the default level 2 opens at 61)
 	poll_for(RADIO_POLL_MS);
 	CHECK(sm.view.state == RS_RX && hw.audio && hw.led[LED_GREEN]);
 	CHECK(sm.view.rssi_dbm == -80);

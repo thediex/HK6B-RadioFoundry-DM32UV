@@ -378,7 +378,7 @@ static void test_am_channel(void)
 	run(100);
 	CHECK(sm.view.state == RS_RX && hw.audio);
 	CHECK(sm.view.noise == 32);	// the board's AM squelch value: -18 - (-50)
-	hw.sig_rssi = -76;	// below level 5's -70 dBm (with its hysteresis)
+	hw.sig_rssi = -85;	// below level 2's -79 dBm, with its hysteresis (HK6B P131 R2: the default level 2; was -76 for level 5)
 	run(100);
 	CHECK(sm.view.state == RS_IDLE && !hw.audio);
 	hw.sig_rssi = -63;

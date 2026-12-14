@@ -268,6 +268,8 @@ it takes the job (`aprs_rf_take`: our queued frames, 1 flag between them, a TX d
    p-persistence 64/256 while the squelch is closed; gives up after 10 s (`rf_busy`, retried later).
 2. KEYUP: keys the FM transmitter on the APRS frequency at APRS's own power level when one is set (`aprs_power`:
    n = the board's level n - 1), else at the radio's current level (a temporary change included, as for PTT).
+   HK6B P131 R2: the default is the board's highest level (H); a record from before with "as channel" (0) moves to H
+   once at load (`settings_t.hk6b_flags`), and "as channel" chosen afterwards stays.
    `aprs.tx_power` on the debug link is the level it will use. 25 ms.
 3. SEND: `board.afsk->tx_start`; at most 6 s.
 4. Back: transmitter off, the user's channel retuned exactly as it was.

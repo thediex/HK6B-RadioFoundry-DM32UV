@@ -815,6 +815,10 @@ static void test_tx_power(void)
 	reset();
 	aprs_set_test_call("Q1TST");
 	configure(0, false);
+	aprs_cfg_t c;
+	aprs_get_cfg(&c);
+	c.power = 0;			// as channel (HK6B P131 R2: no longer the default)
+	aprs_set_cfg(&c, now);
 	CHECK(sm.view.power == 0);
 	CHECK(aprs_send_now());
 	CHECK(wait_start(1, 5000));
@@ -831,6 +835,24 @@ static void test_tx_power(void)
 	CHECK(sm.view.aprs_tx);
 	wait_idle();
 	CHECK(!sm.view.aprs_tx && sm.view.power == 1 && hw.rx_hz == CH_HZ);
+}
+
+// HK6B P131 R2: by default APRS keys at the highest level (H), whatever the channel's (L here)
+static void test_tx_power_default(void)
+{
+	aprs_cfg_t d;
+	aprs_cfg_default(&d);
+	CHECK(d.power == board.power_count && d.power != 0);
+	reset();
+	aprs_set_test_call("Q1TST");
+	configure(0, false);
+	CHECK(sm.view.power == 0);
+	CHECK(aprs_tx_power(0) == board.power_count - 1u);
+	CHECK(aprs_send_now());
+	CHECK(wait_start(1, 5000));
+	CHECK(hw.tx_power == board.power_count - 1u);
+	wait_idle();
+	CHECK(!sm.view.aprs_tx && sm.view.power == 0);	// the channel's level is untouched
 }
 
 // APRS's own power setting (aprs_power, 0 = the radio's level) overrides the radio's current level
@@ -2017,6 +2039,7 @@ int main(void)
 	test_ptt_cuts_burst();
 	test_not_amateur();
 	test_manual_and_ptt_trigger();
+	test_tx_power_default();
 	test_tx_power();
 	test_tx_power_own();
 	test_host_kiss_nmea();

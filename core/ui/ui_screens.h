@@ -210,6 +210,7 @@ uint8_t ui_theme_get(void);
 // channel number, and whether the status strip is filled with it. Both re-apply the theme's colors
 void ui_accent_set(uint8_t accent);
 void ui_strip_set(bool filled);
+void ui_hk6b_classic_set(bool classic);	// HK6B P132: Home in the classic look (UI_SET_HK6B_CLASSIC_HOME)
 
 // Pick fonts and place the regions; call after gfx_init
 void ui_layout_init(void);

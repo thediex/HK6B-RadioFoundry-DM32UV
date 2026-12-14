@@ -1551,7 +1551,7 @@ static uint8_t sql_level(const radio_sm_t *sm)
 
 static bool carrier_heard(const radio_sm_t *sm, uint8_t noise)
 {
-	uint8_t sq = sql_level(sm) != 0 ? sql_level(sm) : RADIO_SQUELCH_DEFAULT;
+	uint8_t sq = sql_level(sm) != 0 ? sql_level(sm) : RADIO_SQUELCH_CARRIER;
 	return noise < radio_sm_squelch_open_below(sq);
 }
 
@@ -5468,7 +5468,7 @@ static bool dual_wait_service(radio_sm_t *sm, const radio_status_t *st, uint32_t
 // the board's digital mode, whose noise reading may not follow the signal (gotchas 17.3)
 static bool dmr_strength_heard(const radio_sm_t *sm, int16_t rssi_dbm)
 {
-	uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_DEFAULT;
+	uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_CARRIER;
 	if (sq > RADIO_SQUELCH_MAX) {
 		sq = RADIO_SQUELCH_MAX;
 	}
@@ -6211,7 +6211,7 @@ static void aprs_rf_service(radio_sm_t *sm, const radio_status_t *st, uint32_t n
 			return;
 		}
 		sm->aprs_ms = now_ms - APRS_SETTLE_MS;	// the next check a slot later
-		if (st->noise < radio_sm_squelch_open_below(RADIO_SQUELCH_DEFAULT)) {
+		if (st->noise < radio_sm_squelch_open_below(RADIO_SQUELCH_CARRIER)) {
 			return;		// a carrier: wait
 		}
 		sm->aprs_rand = sm->aprs_rand * 1103515245u + 12345u;
@@ -9889,7 +9889,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_DMR
 	if (sm->hotspot) {
 		// Carrier for the host's listen before talk: the noise reading against the squelch level's threshold
-		uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_DEFAULT;
+		uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_CARRIER;
 		sm->hs_carrier = st.noise < radio_sm_squelch_open_below(sq);
 		if (sm->hs_power_due && !board.dmr->is_transmitting()) {
 			hotspot_arm(sm);	// a level that came during a transmission (hotspot_arm)

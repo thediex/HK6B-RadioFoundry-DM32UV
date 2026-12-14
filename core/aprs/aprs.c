@@ -37,6 +37,7 @@ void aprs_cfg_default(aprs_cfg_t *c)
 	c->smart = true;
 	c->level = APRS_LEVEL_DEFAULT;
 	c->txdelay = APRS_TXDELAY_DEFAULT;
+	c->power = board.power_count;	// HK6B P131 R2: the highest level (H); 0 (as channel) left weak beacons
 	c->via = APRS_VIA_RF;
 	c->dmr_dst = APRS_DMR_DST_DEFAULT;
 	c->rx_on = c->messaging;
@@ -111,6 +112,7 @@ static void cfg_to_settings(const aprs_cfg_t *c, settings_t *s)
 	s->aprs_path = c->path;
 	s->aprs_level = c->level;
 	s->aprs_power = c->power;
+	s->hk6b_flags |= SETTINGS_HK6B_APRS_POWER_H;	// a choice made here, "as channel" included, stays
 	s->aprs_txdelay = c->txdelay;
 	s->aprs_misc = (uint8_t)((s->aprs_misc & 0xF0u) | (c->via & 3u) | ((c->digi & 3u) << 2));
 	s->aprs_stored = 1;

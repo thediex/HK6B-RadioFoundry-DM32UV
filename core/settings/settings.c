@@ -66,6 +66,7 @@ void settings_defaults(settings_t *s)
 	s->vfo2_ts = 1;
 	s->satellite_index = SETTINGS_UNSET8;
 	s->power_levels = board.power_count;
+	s->aprs_power = board.power_count;	// HK6B P131 R2: APRS at the highest level (H) by default
 }
 
 // Power levels stored against another level count (an older record, or a board whose levels changed) may name a
@@ -78,8 +79,22 @@ static void power_levels_check(settings_t *s)
 	s->vfo_power = SETTINGS_UNSET8;
 	s->vfo2_power = SETTINGS_UNSET8;
 	s->master_power = SETTINGS_UNSET8;
-	s->aprs_power = 0u;	// the radio's current level
+	s->aprs_power = board.power_count;	// HK6B P131 R2: the default, the highest level (H)
 	s->power_levels = board.power_count;
+}
+
+// HK6B P131 R2: APRS sent at the channel's level by default (aprs_power 0), so a radio left on L- or L beaconed too
+// weakly to reach the digipeaters. Once per record, "as channel" becomes the highest level (H); choosing "as channel"
+// again afterwards stays (the APRS settings set the flag when they save)
+static void hk6b_aprs_power_move(settings_t *s)
+{
+	if (s->hk6b_flags & SETTINGS_HK6B_APRS_POWER_H) {
+		return;
+	}
+	if (s->aprs_power == 0u) {
+		s->aprs_power = board.power_count;
+	}
+	s->hk6b_flags |= SETTINGS_HK6B_APRS_POWER_H;
 }
 
 // Page k of a settings_t: its offset and length
@@ -231,6 +246,7 @@ settings_load_t settings_init(void)
 		}
 		stats.load = whole ? SETTINGS_LOADED : SETTINGS_UPGRADED;
 		power_levels_check(&live);
+		hk6b_aprs_power_move(&live);
 	}
 	storage_unlock();
 	saved = live;
