@@ -64,6 +64,8 @@ extern const ui_scr_def_t ui_gps_screen;	// ui_gps.c
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
 extern const ui_scr_def_t hk6b_map_screen;	// ui_hk6b_map.c (P130)
 extern const ui_scr_def_t hk6b_map_menu_screen;	// ui_hk6b_map.c (P130-F14)
+extern const ui_scr_def_t hk6b_air_screen;		// ui_hk6b_air.c (P131)
+extern const ui_scr_def_t hk6b_air_set_screen;	// ui_hk6b_air.c (P131)
 #endif
 #if CONFIG_SATELLITE_TLE
 extern const ui_scr_def_t ui_satellite_screen;	// ui_satellite.c
@@ -7057,7 +7059,7 @@ static const ui_scr_def_t fc_ui_screen={
 
 // Every tool keeps its number on every radio and build, so a key path (OK 6 7: Diagnostics; tests/hil/test_ui.py and the
 // user guide) is the same everywhere. A build without diagnostics skips 7, and one without satellite skips 9.
-enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_HK6B_FC, T_HK6B_FM, T_HK6B_MAP, T_COUNT };
+enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_HK6B_FC, T_HK6B_FM, T_HK6B_MAP, T_HK6B_AIR, T_COUNT };
 
 // A tool this build doesn't have is left out of the list
 static bool tool_shown(uint16_t i)
@@ -7083,6 +7085,13 @@ static bool tool_shown(uint16_t i)
     if (i == T_HK6B_MAP) {
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
         return true;
+#else
+        return false;
+#endif
+    }
+    if (i == T_HK6B_AIR) {	/* P131: Tools > Air Band */
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR && CONFIG_AM_RX
+        return radio_am_capable();
 #else
         return false;
 #endif
@@ -7137,7 +7146,7 @@ static void tools_item(uint16_t row, ui_item_t *it)
 	uint16_t i = tools_row(row);
 	if (i >= T_COUNT)
 		return;
-	str_copy(it->label, sizeof it->label, i==T_HK6B_FC ? "Frequency Copy" : i==T_HK6B_FM ? "Radio FM" : i==T_HK6B_MAP ? "APRS Map" : tr(names[i]));
+	str_copy(it->label, sizeof it->label, i==T_HK6B_FC ? "Frequency Copy" : i==T_HK6B_FM ? "Radio FM" : i==T_HK6B_MAP ? "APRS Map" : i==T_HK6B_AIR ? (lang_code(lang_current())[0]=='e' && lang_code(lang_current())[1]=='s' ? "Banda a\xE9rea" : "Air Band") : tr(names[i]));
 	item_num(it, (uint16_t)(i + 1u));
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
@@ -7232,6 +7241,9 @@ static void tools_select(uint16_t row, bool hold)
 #endif
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
     case T_HK6B_MAP: ui_push(SCR_HK6B_MAP_MENU, 0); break;
+#endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR && CONFIG_AM_RX
+    case T_HK6B_AIR: ui_hk6b_air_open(); break;
 #endif
 	default: break;
 	}
@@ -7344,6 +7356,9 @@ static const int16_t v_keyfn_press[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_MONITO
 #if HK6B_MAP_KEYFN
 	KEYFN_HK6B_APRS_MAP,
 #endif
+#if HK6B_AIR_KEYFN
+	KEYFN_HK6B_AIRBAND,
+#endif
 };
 static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN_VALUE_NOTHING, "Nothing"),
 	TRN(KEYFN_VALUE_MONITOR, "Monitor"), TRN(KEYFN_VALUE_TALK_TARGET, "Talk target"),
@@ -7371,6 +7386,9 @@ static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYF
 #if HK6B_MAP_KEYFN
 	TRX(KEYFN_VALUE_HK6B_APRS_MAP, "APRS Map"),
 #endif
+#if HK6B_AIR_KEYFN
+	TRX(KEYFN_VALUE_HK6B_AIRBAND, "Air Band"),
+#endif
 };
 static const int16_t v_keyfn_hold[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_TALK_TARGET, KEYFN_POWER, KEYFN_ZONE_UP,
 					KEYFN_ZONE_DOWN, KEYFN_SCAN,
@@ -7392,6 +7410,9 @@ static const int16_t v_keyfn_hold[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_TALK_TA
 #endif
 #if HK6B_MAP_KEYFN
 	KEYFN_HK6B_APRS_MAP,
+#endif
+#if HK6B_AIR_KEYFN
+	KEYFN_HK6B_AIRBAND,
 #endif
 };
 static const tr_id_t n_keyfn_hold[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN_VALUE_NOTHING, "Nothing"),
@@ -7418,6 +7439,9 @@ static const tr_id_t n_keyfn_hold[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN
 #endif
 #if HK6B_MAP_KEYFN
 	TRX(KEYFN_VALUE_HK6B_APRS_MAP, "APRS Map"),
+#endif
+#if HK6B_AIR_KEYFN
+	TRX(KEYFN_VALUE_HK6B_AIRBAND, "Air Band"),
 #endif
 };
 #endif
@@ -8929,6 +8953,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR
     [SCR_HK6B_MAP] = &hk6b_map_screen,
     [SCR_HK6B_MAP_MENU] = &hk6b_map_menu_screen,
+#endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR && CONFIG_AM_RX
+    [SCR_HK6B_AIR] = &hk6b_air_screen,
+    [SCR_HK6B_AIR_SET] = &hk6b_air_set_screen,
 #endif
     [SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,

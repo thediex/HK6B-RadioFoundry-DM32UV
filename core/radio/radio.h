@@ -131,6 +131,10 @@ typedef struct {
 	uint8_t sfr_cwid;	// our SFR repeater's CW ID interval: 0 off, 1 5 min, 2 10, 3 15, 4 30 (CONFIG_SFR_CWID)
 	// Broadcast FM (CONFIG_BCAST_FM)
 	uint8_t bcast_step;	// the VFO's automatic step there: RADIO_BCAST_STEP_200_ODD or RADIO_BCAST_STEP_100
+	// HK6B P131: the air band receiver (CONFIG_AM_RX; the Air Band app, hal_radio_t.am_set): AF gain 1..15 (13 the radio's
+	// own), filter 0..HAL_AM_BW_COUNT-1, gain control 0..HAL_AM_AGC_COUNT-1, and the squelch in AM: 0 = the radio's
+	// squelch level, 1..RADIO_SQUELCH_MAX + 1 = level 0..RADIO_SQUELCH_MAX
+	uint8_t air_vol, air_bw, air_agc, air_sql;
 } radio_settings_t;
 
 // radio_settings_t.bcast_step: 200 kHz between the odd tenths (88.1, 88.3 MHz: the broadcast channels of the

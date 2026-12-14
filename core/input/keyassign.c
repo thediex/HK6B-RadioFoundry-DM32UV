@@ -25,6 +25,9 @@ static const uint8_t fn_action[KEYFN_COUNT] = {
 #if HK6B_MAP_KEYFN
 	[KEYFN_HK6B_APRS_MAP] = ACT_HK6B_APRS_MAP,
 #endif
+#if HK6B_AIR_KEYFN
+	[KEYFN_HK6B_AIRBAND] = ACT_HK6B_AIRBAND,
+#endif
 };
 
 bool keyassign_allowed(uint8_t fn, bool hold)
@@ -37,6 +40,10 @@ bool keyassign_allowed(uint8_t fn, bool hold)
 	#endif
 #if !HK6B_MAP_KEYFN
 	if (fn == KEYFN_HK6B_APRS_MAP)
+		return false;
+#endif
+#if !HK6B_AIR_KEYFN
+	if (fn == KEYFN_HK6B_AIRBAND)
 		return false;
 #endif
 	if (fn == KEYFN_MONITOR_LATCH || fn == KEYFN_HEAR_ALL) {

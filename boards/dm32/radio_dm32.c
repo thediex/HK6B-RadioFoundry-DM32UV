@@ -491,7 +491,9 @@ static void set_mode(radio_mode_t m)
 // transmission, dmr_tx_end): the burst switch already put the FD6818 in RX; on the same channel it stays as it is
 static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am, bool keep)
 {
-	if (!board_in_band(hz, false) || (am && (mode != RADIO_MODE_FM || rf_b))) {	// AM: not worked out on set-up B
+	// HK6B P131: AM on set-up B too (it was refused there, and the air band played in FM: quiet and muffled). The AM
+	// words are the FD6818's own, the same on both sections; set-up B's receive words (0x2E / 0x2F, 0x37) stay as FM's
+	if (!board_in_band(hz, false) || (am && mode != RADIO_MODE_FM)) {
 		return false;
 	}
 #if CONFIG_DIAG
@@ -513,7 +515,7 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am, 
 	} else {
 		fd6818_set_freq(&fd, synth_hz(hz));
 #if CONFIG_AM_RX
-		fd6818_set_bandwidth(&fd, am ? FD6818_BW_AM : fm_bw_reg(bw));
+		fd6818_set_bandwidth(&fd, am ? fd6818_am_bw(&fd) : fm_bw_reg(bw));	// AM: the Air Band app's filter (P131)
 #else
 		(void)am;
 		fd6818_set_bandwidth(&fd, fm_bw_reg(bw));
@@ -775,8 +777,57 @@ static bool tx_dtmf(char digit)
 }
 #endif
 
+#if CONFIG_AM_RX
+// HK6B P131: the Air Band app's set-up (hal_radio_t.am_set). am_word is one 32-bit store, so a reader never sees half
+// of it; am_seq counts the stores and the radio task takes each new one at its next status poll (am_take)
+static volatile uint32_t am_word, am_seq;
+static uint32_t am_seq_done;
+
+static void am_set(uint8_t vol, uint8_t bw, uint8_t agc)
+{
+	am_word = (uint32_t)(vol & 0x0Fu) | (uint32_t)(bw & 0x07u) << 4 | (uint32_t)(agc & 0x03u) << 8;
+	am_seq = am_seq + 1u;
+}
+
+static void am_take(void)
+{
+	uint32_t seq = am_seq;
+	if (seq == am_seq_done) {
+		return;
+	}
+	am_seq_done = seq;
+	uint32_t w = am_word;
+	uint8_t vol = (uint8_t)(w & 0x0Fu), bw = (uint8_t)(w >> 4 & 0x07u), agc = (uint8_t)(w >> 8 & 0x03u);
+	static const uint16_t bw_words[HAL_AM_BW_COUNT - 1u] = { FD6818_BW_AM, 0x2048u, 0x3048u, 0x4048u };
+	static const uint8_t fix_db[HAL_AM_AGC_COUNT] = { FD6818_AGC_AUTO, 0u, 10u, 20u };
+	// The filter: the radio's own 0x0048 (receive filter 14:12 = 0), then that field one, two and three steps wider
+	// (bits 14:12 as on the BK4819: 2.5, 3.0 and 3.75 kHz there; 0x4048 is also the DMR word), and the board's 25 kHz
+	// FM word
+	uint16_t bw_word = bw < HAL_AM_BW_COUNT - 1u ? bw_words[bw] : fd.variant->bw_fm_25k;
+	fd6818_am_config(&fd, FD6818_AF_AM_GAIN(vol == 0u ? FD6818_AM_VOL_DEFAULT : vol), bw_word,
+			 fix_db[agc < HAL_AM_AGC_COUNT ? agc : 0u]);
+	if (fd6818_am_on(&fd) && have_rx && !transmitting && !asleep) {
+		retune(false);		// in AM now: the new words at once
+	}
+}
+
+static bool am_info(hal_am_info_t *i)
+{
+	i->on = fd6818_am_on(&fd);
+	i->rf = dm32_rf_setup();
+	i->cut_db = fd6818_am_cut_db(&fd);
+	i->noise_raw = last_noise_raw;
+	i->af_word = fd.am_af;
+	i->bw_word = fd.am_bw;
+	return true;
+}
+#endif
+
 static void status(radio_status_t *st)
 {
+#if CONFIG_AM_RX
+	am_take();		// HK6B P131
+#endif
 	uint16_t r67 = fd6818_read(&fd, FD_REG_RSSI);
 	uint16_t r65 = fd6818_read(&fd, FD_REG_NOISE);
 	last_rssi_raw = fd6818_rssi_raw(r67);
@@ -996,6 +1047,8 @@ const hal_radio_t dm32_radio = {
 	.rx_sleep = rx_sleep,
 #if CONFIG_AM_RX
 	.rx_am = rx_am,
+	.am_set = am_set,	// HK6B P131: the Air Band app
+	.am_info = am_info,
 #endif
 	.status = status,
 	.audio = audio,

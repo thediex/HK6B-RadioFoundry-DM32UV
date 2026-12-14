@@ -133,6 +133,10 @@ void fd6818_attach_variant(fd6818_t *dev, rfbus_t *bus, const fd6818_variant_t *
 	dev->r13 = 0;
 	dev->r4a = 0;
 	fd6818_agc_reset(&dev->agc);
+	dev->r48 = 0;
+	dev->am_af = FD6818_AF_AM_GAIN(FD6818_AM_VOL_DEFAULT);	// HK6B P131: the radio's own AM words by default
+	dev->am_bw = FD6818_BW_AM;
+	dev->am_fix_db = FD6818_AGC_AUTO;
 #endif
 }
 
@@ -361,6 +365,10 @@ static bool fm_value(const fd6818_variant_t *v, uint8_t reg, uint16_t *val)
 		last_in(v->init, v->init_n, reg, val);
 }
 
+// HK6B P131: the gain table's entry nearest fix_db under full gain (fd6818_am_config); defined with the table below
+static uint8_t agc_fixed_idx(uint8_t fix_db);
+static uint16_t am_gain_word(fd6818_t *dev);
+
 void fd6818_set_am(fd6818_t *dev, bool am)
 {
 	if (am) {
@@ -372,6 +380,10 @@ void fd6818_set_am(fd6818_t *dev, bool am)
 			if (!fm_value(dev->variant, FD6818_REG_AM_4A, &dev->r4a)) {
 				dev->r4a = fd6818_read(dev, FD6818_REG_AM_4A);
 			}
+			// HK6B P131: and 0x48, which AM sets to its own gain
+			if (!fm_value(dev->variant, FD6818_REG_VOLUME, &dev->r48)) {
+				dev->r48 = fd6818_read(dev, FD6818_REG_VOLUME);
+			}
 			// The squelch's level 1 at the chip's own noise threshold, as this board sets it
 			uint16_t r4f;
 			if (!fm_value(dev->variant, FD6818_REG_SQ_NOISE, &r4f)) {
@@ -379,16 +391,35 @@ void fd6818_set_am(fd6818_t *dev, bool am)
 			}
 			dev->am_noise_off = fd6818_am_noise_offset(r4f);
 		}
-		fd6818_write(dev, FD6818_REG_AF, FD6818_AF_AM);
-		fd6818_write(dev, FD6818_REG_GAIN, FD6818_GAIN_AM_FULL);
-		fd6818_write(dev, FD6818_REG_AM_4A, FD6818_AM_4A);
 		fd6818_agc_reset(&dev->agc);
+		fd6818_write(dev, FD6818_REG_AF, FD6818_AF_AM);
+		fd6818_write(dev, FD6818_REG_GAIN, am_gain_word(dev));	// full gain, or the fixed cut (HK6B P131)
+		fd6818_write(dev, FD6818_REG_AM_4A, FD6818_AM_4A);
+		fd6818_write(dev, FD6818_REG_VOLUME, dev->am_af);	// HK6B P131: the AM gain, as the radio's own set-up
 	} else if (dev->am) {
 		fd6818_write(dev, FD6818_REG_GAIN, dev->r13);
 		fd6818_write(dev, FD6818_REG_AF, FD6818_AF_FM);
 		fd6818_write(dev, FD6818_REG_AM_4A, dev->r4a);
+		fd6818_write(dev, FD6818_REG_VOLUME, dev->r48);
 	}
 	dev->am = am;
+}
+
+void fd6818_am_config(fd6818_t *dev, uint16_t af, uint16_t bw, uint8_t fix_db)
+{
+	dev->am_af = af;
+	dev->am_bw = bw;
+	dev->am_fix_db = fix_db;
+}
+
+uint16_t fd6818_am_bw(const fd6818_t *dev)
+{
+	return dev->am_bw;
+}
+
+uint8_t fd6818_am_cut_db(const fd6818_t *dev)
+{
+	return dev->am ? fd6818_agc_atten_db(&dev->agc) : 0u;
 }
 
 bool fd6818_am_status(fd6818_t *dev, uint16_t r65, uint16_t r67, int16_t *rssi_dbm, uint8_t *noise)
@@ -399,7 +430,7 @@ bool fd6818_am_status(fd6818_t *dev, uint16_t r65, uint16_t r67, int16_t *rssi_d
 	// The reading and the gain it was taken at, before the loop's step changes the gain
 	*rssi_dbm = (int16_t)(*rssi_dbm + fd6818_agc_atten_db(&dev->agc));
 	*noise = fd6818_am_noise(r65, dev->am_noise_off);
-	if (fd6818_agc_step(&dev->agc, r67)) {
+	if (dev->am_fix_db == FD6818_AGC_AUTO && fd6818_agc_step(&dev->agc, r67)) {	// HK6B P131: a fixed gain stays
 		fd6818_write(dev, FD6818_REG_GAIN, fd6818_agc_word(&dev->agc));
 	}
 	return true;
@@ -469,6 +500,31 @@ uint16_t fd6818_agc_word(const fd6818_agc_t *a)
 uint8_t fd6818_agc_atten_db(const fd6818_agc_t *a)
 {
 	return (uint8_t)-agc_table[a->idx].db;
+}
+
+static uint8_t agc_fixed_idx(uint8_t fix_db)
+{
+	uint8_t best = AGC_TOP;
+	int best_err = 1000;
+	for (uint8_t i = 0; i <= AGC_TOP; i++) {
+		int err = agc_table[i].db + (int)fix_db;
+		err = err < 0 ? -err : err;
+		if (err < best_err) {
+			best_err = err;
+			best = i;
+		}
+	}
+	return best;
+}
+
+// The 0x13 word an AM tune starts with: full gain for the loop, else the fixed entry (the loop's index follows it, so
+// the RSSI shown gets the cut added back as with the loop)
+static uint16_t am_gain_word(fd6818_t *dev)
+{
+	if (dev->am_fix_db != FD6818_AGC_AUTO) {
+		dev->agc.idx = agc_fixed_idx(dev->am_fix_db);
+	}
+	return fd6818_agc_word(&dev->agc);
 }
 #endif	// CONFIG_AM_RX
 

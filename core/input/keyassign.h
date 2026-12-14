@@ -22,6 +22,10 @@
 #define HK6B_MAP_KEYFN	0
 #endif
 #endif
+#ifndef HK6B_AIR_KEYFN
+// HK6B P131: the Air Band side key function exists where its screen does (ui_hk6b_air.c)
+#define HK6B_AIR_KEYFN	(HK6B_MAP_KEYFN && CONFIG_AM_RX)
+#endif
 
 #define KEYASSIGN_SLOTS		10
 #define KEYASSIGN_MARKER	0x4B02u	// "K", layout 2
@@ -53,6 +57,7 @@ typedef enum {
 	KEYFN_TALK_LABEL,	// Home's talk line: the talkgroup's name or its number first (CONFIG_DMR)
 	KEYFN_HK6B_FM_RADIO,	// HK6B: broadcast FM shortcut (append only)
 	KEYFN_HK6B_APRS_MAP,	// HK6B P130: open / close Tools > APRS Map (append only)
+	KEYFN_HK6B_AIRBAND,	// HK6B P131: open / close Tools > Air Band (append only)
 	KEYFN_COUNT
 } keyfn_t;
 

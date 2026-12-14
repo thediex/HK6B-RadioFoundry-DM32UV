@@ -323,17 +323,20 @@ static void test_am(void)
 	// before AM is read from the chip
 	chip.regs[FD6818_REG_AM_4A] = 0x1234;
 	fd6818_set_am(&dev, true);
-	CHECK(chip.n == 3);
+	CHECK(chip.n == 4);
 	CHECK(chip.log[0].reg == FD6818_REG_AF && chip.log[0].val == 0x6740);
 	CHECK(chip.log[1].reg == FD6818_REG_GAIN && chip.log[1].val == 0x03FF);
 	CHECK(chip.log[2].reg == FD6818_REG_AM_4A && chip.log[2].val == 0x5450);
+	// HK6B P131: 0x48 to the radio's own AM gain (0x31E0 | 13)
+	CHECK(chip.log[3].reg == FD6818_REG_VOLUME && chip.log[3].val == 0x31ED);
 	CHECK((FD6818_AF_AM & 0x0F00u) == 0x0700u && (FD6818_AF_FM & 0x0F00u) == 0x0100u);
 	CHECK(FD6818_BW_AM == 0x0048u);
 	// Again (a new AM channel): the same writes, 0x4A's saved value kept
 	fd6818_set_am(&dev, true);
-	CHECK(chip.n == 6 && chip.log[5].val == 0x5450);
-	// Off: FM's AF word, the FM table's 0x13, 0x4A as it was
+	CHECK(chip.n == 8 && chip.log[6].val == 0x5450 && chip.log[7].val == 0x31ED);
+	// Off: FM's AF word, the FM table's 0x13, 0x4A as it was, and the FM tables' 0x48 (HK6B P131)
 	fd6818_set_am(&dev, false);
+	CHECK(find_last(FD6818_REG_VOLUME) >= 0 && chip.log[find_last(FD6818_REG_VOLUME)].val == 0xBBBF);
 	int i = find_last(FD6818_REG_GAIN);
 	CHECK(i >= 0 && chip.log[i].val == 0x037E);
 	i = find_last(FD6818_REG_AF);
@@ -356,19 +359,19 @@ static void test_am(void)
 	CHECK(chip.n == 0 && rssi == -90 && noise == 77);
 	CHECK(chip.protocol_errors == 0);
 
-	// In AM: the squelch value is noise_sq plus the offset from the default tables' 0x4F = 0x302F (noise_sq_th_in 47):
-	// level 1 (opens below 64) at 47. A strong reading cuts the gain (0x13 written) after the reading is taken
+	// In AM: the squelch value is noise_sq plus 8 (HK6B P131: level 1, opening below 64, at noise_sq 56 whatever 0x4F
+	// says). A strong reading cuts the gain (0x13 written) after the reading is taken
 	fd6818_set_am(&dev, true);
-	CHECK(dev.am_noise_off == 17);
+	CHECK(dev.am_noise_off == 8);
 	chip.n = 0;
 	rssi = -60;
 	CHECK(fd6818_am_status(&dev, 0x4B00u | 46u, 222, &rssi, &noise));
-	CHECK(noise == 63 && rssi == -60);
+	CHECK(noise == 54 && rssi == -60);
 	CHECK(chip.n == 1 && chip.log[0].reg == FD6818_REG_GAIN && chip.log[0].val == 0x0BF);
 	// The next reading's RSSI gets the 32 dB the loop took off added back
 	rssi = -92;
 	CHECK(fd6818_am_status(&dev, 70, 150, &rssi, &noise));
-	CHECK(rssi == -60 && noise == 87);
+	CHECK(rssi == -60 && noise == 78);
 	fd6818_set_am(&dev, false);
 
 	// A variant whose tables set 0x13 and 0x4A (the DM-1801 Pro's init: 0x03DF, 0x5430) gets those back, no read
@@ -377,7 +380,7 @@ static void test_am(void)
 	chip.regs[FD6818_REG_GAIN] = 0x1111;
 	chip.regs[FD6818_REG_AM_4A] = 0x2222;
 	fd6818_set_am(&dev, true);
-	CHECK(dev.am_noise_off == 24);	// its 0x4F = 0x2A28: noise_sq_th_in 40 is its level 1
+	CHECK(dev.am_noise_off == 8);	// HK6B P131: the same level 1 as set-up A (its 0x4F = 0x2A28 would put it at 40)
 	fd6818_set_am(&dev, false);
 	i = find_last(FD6818_REG_GAIN);
 	CHECK(i >= 0 && chip.log[i].val == 0x03DF);
@@ -463,14 +466,53 @@ static void test_am_agc(void)
 // byte (rssi_rel) is ignored
 static void test_am_noise(void)
 {
+	// HK6B P131: level 1 at noise_sq 56 on every board (a weak aircraft read 53-61 and never opened at 47)
 	uint8_t off = fd6818_am_noise_offset(0x302F);
-	CHECK(off == 17 && fd6818_am_noise_offset(0x2A28) == 24);
-	CHECK(fd6818_am_noise_offset(0x7F7F) == 0 && fd6818_am_noise_offset(0x0000) == 64);
-	CHECK(fd6818_am_noise(46, off) < 64 && fd6818_am_noise(47, off) == 64);
-	CHECK(fd6818_am_noise(59, off) > 64 + 3);	// above level 1 and its hysteresis
-	CHECK(fd6818_am_noise(23, off) == 40);	// level 9 opens below 40: at 22
-	CHECK(fd6818_am_noise(0x4B00u | 31u, off) == 48);
-	CHECK(fd6818_am_noise(0xFFu, off) == 255 && fd6818_am_noise(240, off) == 255);
+	CHECK(off == 8 && fd6818_am_noise_offset(0x2A28) == 8);
+	CHECK(fd6818_am_noise(55, off) < 64 && fd6818_am_noise(56, off) == 64);
+	CHECK(fd6818_am_noise(53, off) < 64);		// the bench's weak carrier: level 1 opens on it now
+	CHECK(fd6818_am_noise(59, off) >= 64 + 3);	// the empty channel's floor: above level 1 and its hysteresis
+	CHECK(fd6818_am_noise(32, off) == 40);	// level 9 opens below 40: at 31
+	CHECK(fd6818_am_noise(0x4B00u | 31u, off) == 39);
+	CHECK(fd6818_am_noise(0xFFu, off) == 255 && fd6818_am_noise(250, off) == 255);
+}
+
+// HK6B P131: the Air Band app's words: 0x48 and the gain at the next AM tune, a fixed gain that the loop leaves alone
+static void test_am_config(void)
+{
+	fd6818_t dev;
+	reset_chip();
+	fd6818_attach(&dev, bus());
+	CHECK(fd6818_am_bw(&dev) == FD6818_BW_AM && fd6818_am_cut_db(&dev) == 0);
+	fd6818_am_config(&dev, FD6818_AF_AM_GAIN(15), 0x3048u, 20u);
+	CHECK(chip.n == 0);				// stored only
+	CHECK(fd6818_am_bw(&dev) == 0x3048u);
+	fd6818_set_am(&dev, true);
+	int i = find_last(FD6818_REG_VOLUME);
+	CHECK(i >= 0 && chip.log[i].val == 0x31EF);
+	i = find_last(FD6818_REG_GAIN);
+	CHECK(i >= 0 && chip.log[i].val == 0x2DF);	// the table's -21 dB entry (-19 and -21 tie at 20 dB: the larger cut)
+	CHECK(fd6818_am_cut_db(&dev) == 21);
+	// A strong reading doesn't move a fixed gain; the RSSI gets its cut added back
+	chip.n = 0;
+	int16_t rssi = -80;
+	uint8_t noise;
+	CHECK(fd6818_am_status(&dev, 40, 222, &rssi, &noise));
+	CHECK(chip.n == 0 && rssi == -59 && fd6818_am_cut_db(&dev) == 21);
+	// Back to the loop: full gain at the next tune, and it steps again
+	fd6818_am_config(&dev, FD6818_AF_AM_GAIN(13), FD6818_BW_AM, FD6818_AGC_AUTO);
+	fd6818_set_am(&dev, true);
+	i = find_last(FD6818_REG_GAIN);
+	CHECK(i >= 0 && chip.log[i].val == 0x03FF);
+	chip.n = 0;
+	rssi = -80;
+	CHECK(fd6818_am_status(&dev, 40, 222, &rssi, &noise));
+	CHECK(chip.n == 1 && chip.log[0].reg == FD6818_REG_GAIN);
+	fd6818_set_am(&dev, false);
+	i = find_last(FD6818_REG_VOLUME);
+	CHECK(i >= 0 && chip.log[i].val == 0xBBBF);
+	CHECK(fd6818_am_cut_db(&dev) == 0);
+	CHECK(chip.protocol_errors == 0);
 }
 
 // RX sub-audio set-up in the radio's own order, and the 0x0C detect bits
@@ -765,6 +807,7 @@ int main(void)
 	test_am();
 	test_am_agc();
 	test_am_noise();
+	test_am_config();
 	if (failures) {
 		printf("fd6818Test: %d failures\n", failures);
 		return 1;

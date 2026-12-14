@@ -75,6 +75,10 @@ typedef struct {
 	uint8_t am_noise_off;	// fd6818_am_noise's offset, from the variant's 0x4F
 	uint16_t r13, r4a;	// 0x13 and 0x4A as they were before AM, written back when AM ends
 	fd6818_agc_t agc;
+	// HK6B P131: the air band receiver's adjustable words (fd6818_am_config): 0x48 and 0x43 in AM, and the gain: the
+	// loop, or a fixed cut. r48: 0x48 as it was before AM, written back when AM ends
+	uint16_t am_af, am_bw, r48;
+	uint8_t am_fix_db;	// FD6818_AGC_AUTO: the gain loop; else the gain held this many dB under full
 #endif
 } fd6818_t;
 
@@ -122,6 +126,12 @@ typedef struct {
 // and 0x4A
 #define FD6818_GAIN_AM_FULL	0x03FFu
 #define FD6818_AM_4A		0x5450u
+// HK6B P131: 0x48 (AF output gain) in AM. The radio's own air band set-up writes 0x31E0 with a stored setting 1-15 in
+// bits 3:0, 13 when it has none (hardware-dm32.md 8.7); the FM tables' word (0xBBBF, set-up B 0xB386) was left in AM
+// before P131, and AM played much quieter than the radio's own firmware
+#define FD6818_AF_AM_GAIN(s)	((uint16_t)(0x31E0u | ((uint16_t)(s) & 0x0Fu)))
+#define FD6818_AM_VOL_DEFAULT	13u
+#define FD6818_AGC_AUTO		0xFFu	// fd6818_t.am_fix_db: the gain loop
 
 typedef enum { FD6818_MODE_FM, FD6818_MODE_DMR } fd6818_mode_t;
 typedef enum { FD6818_TONE_NONE, FD6818_TONE_CTCSS, FD6818_TONE_DCS, FD6818_TONE_DCS_INV } fd6818_tone_t;
@@ -211,6 +221,15 @@ void fd6818_set_am(fd6818_t *dev, bool am);
 // value (fd6818_am_noise), and the gain loop takes its step (writing 0x13 when the gain changes). Outside AM it changes
 // nothing and returns false
 bool fd6818_am_status(fd6818_t *dev, uint16_t r65, uint16_t r67, int16_t *rssi_dbm, uint8_t *noise);
+// HK6B P131: the AM set-up's adjustable words (the Air Band app): af for 0x48, bw for 0x43, fix_db FD6818_AGC_AUTO (the
+// gain loop) or the gain held that many dB under full (the table's nearest entry). Stored only: they take effect at the
+// next AM tune (fd6818_set_am, and the caller's 0x43 from fd6818_am_bw). The defaults are the radio's own
+// (FD6818_AF_AM_GAIN(13), FD6818_BW_AM, the loop)
+void fd6818_am_config(fd6818_t *dev, uint16_t af, uint16_t bw, uint8_t fix_db);
+// The 0x43 word for an AM tune
+uint16_t fd6818_am_bw(const fd6818_t *dev);
+// In AM: the gain taken off now, dB (0 = full gain); 0 outside AM
+uint8_t fd6818_am_cut_db(const fd6818_t *dev);
 #endif
 static inline bool fd6818_am_on(const fd6818_t *dev)
 {
@@ -244,10 +263,14 @@ uint8_t fd6818_agc_atten_db(const fd6818_agc_t *a);	// gain taken off, dB (0 = f
 // signal on the bench, lower as a carrier rises). The offset puts the core's level 1 (opens below
 // FD6818_SQL_OPEN_L1) at the chip's own noise_sq_th_in, as the board's tables set 0x4F; each level is 3 dB more
 #define FD6818_SQL_OPEN_L1	64u	// the core's level 1 (radio_sm.h RADIO_SQL_OPEN_L1)
+// HK6B P131: level 1 opens under noise_sq 56 in AM, whatever the board's 0x4F says. At the chip's own threshold (47 on
+// set-up A, 40 on set-up B) a weak aircraft (noise_sq 53-61 on the bench) never opened level 1 and had to be heard with
+// Monitor; an empty channel reads 59-72, so 56 stays 3 dB under it. Each level is still 3 dB tighter
+#define FD6818_AM_SQL_L1	56u
 static inline uint8_t fd6818_am_noise_offset(uint16_t r4f)
 {
-	uint8_t th = (uint8_t)(r4f & 0x7Fu);
-	return th < FD6818_SQL_OPEN_L1 ? (uint8_t)(FD6818_SQL_OPEN_L1 - th) : 0u;
+	(void)r4f;
+	return (uint8_t)(FD6818_SQL_OPEN_L1 - FD6818_AM_SQL_L1);
 }
 static inline uint8_t fd6818_am_noise(uint16_t r65, uint8_t offset) { return fd6818_noise_plus(r65, offset); }
 // Receiver power saving (8.8, the radio's own sequence): sleep = idle, then 0x37 to its low-power word (FM 0x1D11,

@@ -33,6 +33,7 @@ typedef enum {
 	ACT_HK6B_APRS_MAP,	// HK6B P130: open or close Tools > APRS Map (a side key function)
 	ACT_HK6B_APP_SK1,	// HK6B P130: the side keys inside an app screen (SF_APP_KEYS): their own actions there,
 	ACT_HK6B_APP_SK2,	// the gesture says press or long press; their usual function again once it is left
+	ACT_HK6B_AIRBAND,	// HK6B P131: open or close Tools > Air Band (a side key function)
 	ACT_COUNT
 } input_action_t;
 

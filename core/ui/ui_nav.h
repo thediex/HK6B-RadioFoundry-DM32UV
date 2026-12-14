@@ -56,6 +56,10 @@ typedef enum {
     SCR_HK6B_MAP,			/* P130: Tools > APRS Map (ui_hk6b_map.c) */
     SCR_HK6B_MAP_MENU,			/* P130-F14: el menu al entrar: Seguimiento APRS / Mi posicion */
 #endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR && CONFIG_AM_RX
+    SCR_HK6B_AIR,			/* P131: Tools > Air Band (ui_hk6b_air.c) */
+    SCR_HK6B_AIR_SET,			/* P131: sus ajustes */
+#endif
 	SCR_COUNT
 } ui_scr_t;
 
@@ -151,6 +155,9 @@ bool ui_try_save_channel(void);
 void ui_dirty(void);
 #if CONFIG_BCAST_FM && CONFIG_VFO_FM
 void ui_hk6b_fm_open(void);
+#endif
+#if defined(HK6B_FREQCOPY_DM32) && CONFIG_UI_COLOR && CONFIG_AM_RX
+void ui_hk6b_air_open(void);	// P131: Tools > Air Band
 #endif
 #if defined(HK6B_FREQCOPY_DM32) && CONFIG_DEBUGLINK
 void ui_hk6b_fc_tick(bool visible);

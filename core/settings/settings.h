@@ -267,6 +267,15 @@ typedef struct {
     uint16_t hk6b_fm_last;
     uint16_t hk6b_fm_fav[4];
     uint16_t hk6b_fm_reserved;
+    // HK6B P131 Air Band, appended (an older record reads 0). The radio core's radio_settings_t air_vol, air_bw,
+    // air_agc, air_sql, each + 1 (0 = the default)
+    uint8_t hk6b_air_vol, hk6b_air_bw, hk6b_air_agc, hk6b_air_sql;
+    // The app's own: the last frequency and eight favorites as points of the 8.33 kHz grid (hz = n x 25000 / 3, so
+    // every 25 kHz channel is one; 0 = none), and its step (0 25 kHz, 1 8.33 kHz)
+    uint16_t hk6b_air_last;
+    uint16_t hk6b_air_fav[8];
+    uint8_t hk6b_air_step;
+    uint8_t hk6b_air_reserved;	// 0
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

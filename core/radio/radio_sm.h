@@ -599,6 +599,11 @@ typedef struct {
 	uint32_t satellite_arm_end_ms;
 #endif
 #endif
+#if CONFIG_AM_RX
+	// HK6B P131: the Air Band set-up last given to the board (hal_radio_t.am_set)
+	bool air_sent;
+	uint8_t air_vol, air_bw, air_agc;
+#endif
 } radio_sm_t;
 
 // Start-up: the codeplug and the settings (core/settings): the saved zone, channel or VFO, else zone 0 and its

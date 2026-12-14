@@ -25,6 +25,17 @@ typedef struct {
 	uint16_t value;		// CTCSS: Hz x 10 (1000 = 100.0 Hz). DCS: the code as written, octal digits (023 -> 0x13 = 19 = 023 octal)
 } subtone_t;
 
+// HK6B P131: hal_radio_t.am_info
+#define HAL_AM_BW_COUNT		5u
+#define HAL_AM_AGC_COUNT	4u
+typedef struct {
+	bool on;		// receiving AM now
+	char rf;		// the receiver's set-up as the board names it ('A', 'B'), 0 = no such thing
+	uint8_t cut_db;		// gain the AM gain control (or the fixed gain) takes off, dB
+	uint8_t noise_raw;	// the receiver's own noise reading, before the squelch's offset
+	uint16_t af_word, bw_word;	// the gain and filter words in use (a report)
+} hal_am_info_t;
+
 typedef struct {
 	int16_t rssi_dbm;
 	uint8_t noise;		// chip noise reading, larger = more noise (1 dB units where the chip allows); UINT8_MAX when it can't hear
@@ -135,6 +146,14 @@ typedef struct {
 	uint16_t (*tx_drive_top)(void);
 	bool (*tx_drive_now)(uint16_t drive);
 	bool (*tx_mark)(int8_t step);
+	// HK6B P131, optional with rx_am: the air band receiver's adjustable set-up (the Air Band app; radio_settings_t
+	// air_vol, air_bw, air_agc): vol 1..15 the AF gain (13 = the radio's own), bw 0..HAL_AM_BW_COUNT-1 the receive
+	// filter (0 = the radio's own, then wider), agc 0..HAL_AM_AGC_COUNT-1 (0 the gain control, then the gain fixed at
+	// full, 10 dB and 20 dB under it). Any task may call it: the board stores it and the radio task puts it on the
+	// receiver at its next status poll (retuning an AM reception)
+	void (*am_set)(uint8_t vol, uint8_t bw, uint8_t agc);
+	// HK6B P131, optional: the AM receiver as it is now, for a display. False: no AM on this radio. Any task
+	bool (*am_info)(hal_am_info_t *info);
 } hal_radio_t;
 
 #endif

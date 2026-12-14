@@ -210,6 +210,7 @@ void radio_settings_default(radio_settings_t *s)
 	s->rpt_beacon = false;		// transmits: off until the user turns it on (P7)
 	s->sfr_rx = 0;			// DMR_SFR_RX_REPEATER
 	s->sfr_cwid = 0;		// transmits: off until the user turns it on
+	s->air_vol = 13;		// HK6B P131: the radio's own AM gain (FD6818_AM_VOL_DEFAULT)
 }
 
 static void activity(radio_sm_t *sm, uint32_t now_ms)
@@ -1537,9 +1538,20 @@ static void channel_step(radio_sm_t *sm, int dir, uint32_t now_ms)
 }
 
 // Something on the channel by the noise reading, at the squelch level (the default level when the squelch is open)
+// HK6B P131: the squelch level in use: in AM the Air Band app's own when it has one (radio_settings_t.air_sql)
+static uint8_t sql_level(const radio_sm_t *sm)
+{
+#if CONFIG_AM_RX
+	if (sm->view.am && sm->set.air_sql != 0) {
+		return (uint8_t)(sm->set.air_sql - 1u);
+	}
+#endif
+	return sm->view.squelch;
+}
+
 static bool carrier_heard(const radio_sm_t *sm, uint8_t noise)
 {
-	uint8_t sq = sm->view.squelch != 0 ? sm->view.squelch : RADIO_SQUELCH_DEFAULT;
+	uint8_t sq = sql_level(sm) != 0 ? sql_level(sm) : RADIO_SQUELCH_DEFAULT;
 	return noise < radio_sm_squelch_open_below(sq);
 }
 
@@ -8076,6 +8088,19 @@ static void clamp_settings(radio_settings_t *s)
 	if (s->bcast_step > RADIO_BCAST_STEP_100) {
 		s->bcast_step = RADIO_BCAST_STEP_200_ODD;
 	}
+	// HK6B P131: Air Band
+	if (s->air_vol < 1 || s->air_vol > 15) {
+		s->air_vol = 13;
+	}
+	if (s->air_bw >= HAL_AM_BW_COUNT) {
+		s->air_bw = 0;
+	}
+	if (s->air_agc >= HAL_AM_AGC_COUNT) {
+		s->air_agc = 0;
+	}
+	if (s->air_sql > RADIO_SQUELCH_MAX + 1) {
+		s->air_sql = 0;
+	}
 	if (s->roam_rssi_dbm < -125) {
 		s->roam_rssi_dbm = -125;
 	} else if (s->roam_rssi_dbm > -60) {
@@ -8144,6 +8169,20 @@ static void settings_to_radio(const settings_t *st, radio_settings_t *s)
 		s->bcast_step = (uint8_t)(st->rs_bcast_step - 1u);
 		clamp_settings(s);
 	}
+	// HK6B P131: Air Band, each stored + 1 (0: never set, the default)
+	if (st->hk6b_air_vol != 0) {
+		s->air_vol = (uint8_t)(st->hk6b_air_vol - 1u);
+	}
+	if (st->hk6b_air_bw != 0) {
+		s->air_bw = (uint8_t)(st->hk6b_air_bw - 1u);
+	}
+	if (st->hk6b_air_agc != 0) {
+		s->air_agc = (uint8_t)(st->hk6b_air_agc - 1u);
+	}
+	if (st->hk6b_air_sql != 0) {
+		s->air_sql = (uint8_t)(st->hk6b_air_sql - 1u);
+	}
+	clamp_settings(s);
 	s->tones_off = settings_tones_off(st) & RADIO_TONES_MASK;	// 0, all on, in a record from before it
 #if CONFIG_SIG_TONES
 	for (int i = 0; i < SIG_EV_COUNT; i++) {
@@ -8206,6 +8245,10 @@ static void radio_to_settings(const radio_settings_t *s, uint32_t now_ms)
 	st->rs_reply_s = s->reply_s;
 	st->rs_dual_delay = (uint8_t)(s->dual_delay_ms / 100u + 1u);
 	st->rs_bcast_step = (uint8_t)(s->bcast_step + 1u);
+	st->hk6b_air_vol = (uint8_t)(s->air_vol + 1u);		// HK6B P131
+	st->hk6b_air_bw = (uint8_t)(s->air_bw + 1u);
+	st->hk6b_air_agc = (uint8_t)(s->air_agc + 1u);
+	st->hk6b_air_sql = (uint8_t)(s->air_sql + 1u);
 	settings_set_tones_off(st, s->tones_off);
 #if CONFIG_SIG_TONES
 	for (int i = 0; i < SIG_EV_COUNT; i++) {
@@ -8242,6 +8285,19 @@ static void use_settings(radio_sm_t *sm, const radio_settings_t *s, uint32_t now
 	sm->set = *s;
 	clamp_settings(&sm->set);
 	apply_tot(sm);
+#if CONFIG_AM_RX
+	// HK6B P131: the Air Band app's receiver set-up to the board, at start and when it changes (the board retunes an
+	// AM reception for it, so not at every other setting's change)
+	if (board.radio != NULL && board.radio->am_set != NULL &&
+	    (!sm->air_sent || sm->set.air_vol != sm->air_vol || sm->set.air_bw != sm->air_bw ||
+	     sm->set.air_agc != sm->air_agc)) {
+		sm->air_sent = true;
+		sm->air_vol = sm->set.air_vol;
+		sm->air_bw = sm->set.air_bw;
+		sm->air_agc = sm->set.air_agc;
+		board.radio->am_set(sm->air_vol, sm->air_bw, sm->air_agc);
+	}
+#endif
 #if CONFIG_DMR_ROAMING
 	roam_cfg_t rc;
 	roam_cfg_of(&sm->set, &rc);
@@ -9928,7 +9984,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 
 	// Open on carrier (noise below the level's threshold) and the RX tone, both; the monitor overrides (outputs())
 	follow_tone(sm, st.tone_ok);
-	uint8_t sq = sm->view.squelch;
+	uint8_t sq = sql_level(sm);	// HK6B P131: the air band's own in AM
 	uint8_t open_below = radio_sm_squelch_open_below(sq);
 	bool listening = bcast_listening(sm);
 	bool opens = (listening || (sm->view.tone_ok && (sq == 0 || st.noise < open_below))) && !dual_peeking(sm) &&

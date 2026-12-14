@@ -24,6 +24,7 @@
 #include "i18n.h"
 #include "input/input.h"
 #include "radio/tones.h"
+#include "radio/radio_am.h"	// HK6B P131: radio_am_capable (Air Band)
 #include "config.h"
 #include "settings/settings.h"
 #include "codeplug/codeplug_modes.h"	// CODEPLUG_KIND_NONE
@@ -2530,6 +2531,18 @@ void ui_app_key(const input_event_t *ev)
 					ui_pop();	// y su menu
 			} else if (!ui_st.entry) {
 				ui_push(SCR_HK6B_MAP_MENU, 0);	// F14: el menu de modos
+			}
+			return;
+#endif
+#if HK6B_AIR_KEYFN
+		case ACT_HK6B_AIRBAND:	// HK6B P131: the Air Band side key opens it, or closes it (its settings too)
+			if (stack[sp].scr == SCR_HK6B_AIR || stack[sp].scr == SCR_HK6B_AIR_SET) {
+				if (stack[sp].scr == SCR_HK6B_AIR_SET)
+					ui_pop();
+				if (stack[sp].scr == SCR_HK6B_AIR)
+					ui_pop();	/* el radio vuelve a donde estaba */
+			} else if (!ui_st.entry && radio_am_capable()) {
+				ui_hk6b_air_open();
 			}
 			return;
 #endif
