@@ -34,6 +34,8 @@ typedef enum {
 	ACT_HK6B_APP_SK1,	// HK6B P130: the side keys inside an app screen (SF_APP_KEYS): their own actions there,
 	ACT_HK6B_APP_SK2,	// the gesture says press or long press; their usual function again once it is left
 	ACT_HK6B_AIRBAND,	// HK6B P131: open or close Tools > Air Band (a side key function)
+	ACT_HK6B_ENC_ZONE,	// HK6B P134: the channel knob turned while 0 is held, with Settings > Keys > 0 + knob = zone
+				// on (core/input input_hk6b_zone_chord): value = detents, as ENC_STEP. Home steps the zone
 	ACT_COUNT
 } input_action_t;
 

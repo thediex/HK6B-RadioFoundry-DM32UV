@@ -214,6 +214,11 @@ uint32_t input_idle_ms(void)
 	return idle;
 }
 
+void input_hk6b_zone_chord(bool on)
+{
+	input_engine_set_zone_chord(&engine, on);	// one byte the input task only reads: no lock needed
+}
+
 void input_set_timing(uint16_t long_ms, uint16_t repeat_ms)
 {
 	if (long_ms != 0) {

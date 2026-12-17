@@ -488,6 +488,10 @@ typedef enum {
 	// HK6B P133: the frequency digits' color, 0 amber (the default), 1 green, 2 white, 3 yellow, 4 orange, 5 red,
 	// 6 cyan, 7 light blue (settings_t.hk6b_flags bits 3..5)
 	UI_SET_HK6B_DIGIT_COLOR,
+	// HK6B P134 (issue #2): 0 + knob = zone, 1 on: on Home, on a channel, the channel knob turned while 0 is held steps
+	// the zone, and a long 0 opens nothing (not broadcast FM); 0 (the default) off (settings_t.hk6b_flags
+	// SETTINGS_HK6B_KNOB_ZONE). The knob alone always steps the channel
+	UI_SET_HK6B_KNOB_ZONE,
 	UI_SET_COUNT
 } ui_setting_t;
 

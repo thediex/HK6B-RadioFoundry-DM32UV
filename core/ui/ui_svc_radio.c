@@ -534,6 +534,9 @@ void ui_svc_apply(uint8_t id, int32_t value)
 		position_gps_enable(value != 0);
 #endif
 		return;
+	case UI_SET_HK6B_KNOB_ZONE:	// HK6B P134: 0 + knob = zone, in the input layer (not a radio core setting)
+		input_hk6b_zone_chord(value != 0);
+		return;
 	case UI_SET_LONG_PRESS_MS:	// the input layer's gesture timing (not a radio core setting)
 	case UI_SET_REPEAT_MS: {
 		static uint16_t long_ms, repeat_ms;

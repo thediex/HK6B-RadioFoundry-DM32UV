@@ -6,6 +6,7 @@
 // board.system, and jumps after the reply has gone out, so the host sees the ENTER ok and can switch to talking to the
 // monitor.
 #include "config.h"
+#include "hk6b_version.h"	// HK6B P134: the HK6B release name on the flashing banner
 #include "board.h"
 #include "hal_time.h"
 #include "hal_vocoder.h"
@@ -53,8 +54,7 @@ static void show_banner(void)
 	if (board.display == NULL || gfx_framebuffer() == NULL || gfx_width() <= 0) {
 		return;
 	}
-	ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, tr(STUB_ENTRY_LINE1),
-		       tr(STUB_ENTRY_LINE2));
+	ui_draw_splash(board.name, HK6B_VERSION_NAME, tr(STUB_ENTRY_LINE1), tr(STUB_ENTRY_LINE2));	// HK6B P134
 	gfx_flush();
 	// Full backlight: the UI's idle timeout may have dimmed or switched it off, and the UI never runs again while the
 	// monitor has the radio, so the splash would otherwise sit on a dark panel

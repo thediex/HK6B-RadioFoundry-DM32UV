@@ -20,6 +20,7 @@
 #include "input/input.h"
 #include "radio/radio.h"
 #include "config.h"
+#include "hk6b_version.h"	// HK6B P134: the HK6B release name on the boot screen
 
 #ifndef RFOUNDRY_RELEASE
 #define RFOUNDRY_RELEASE ""
@@ -113,9 +114,10 @@ static void ui_task(void *arg)
 		ui_layout_init();
 		char line1[17], line2[17];
 		ui_svc_boot_text(line1, line2);
-		// the release name when this is one (v26.11), else the commit
+		// HK6B P134: the HK6B release name (HK6B V13 P134), never the bare commit, which users took for another
+		// release (issue #3). The commit is in Settings > About (Build)
 		gfx_frame_begin();
-		ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, line1, line2);
+		ui_draw_splash(board.name, HK6B_VERSION_NAME, line1, line2);
 		gfx_flush();
 	}
 	ui_app_init();

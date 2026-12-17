@@ -28,6 +28,11 @@ void input_engine_set_dtmf(input_engine_t *e, input_dtmf_t cb, void *ctx)
 	e->dtmf_ctx = ctx;
 }
 
+void input_engine_set_zone_chord(input_engine_t *e, bool on)
+{
+	e->zone_chord = on;
+}
+
 static void send(input_emit_t emit, void *ctx, uint8_t action, uint8_t gesture, int8_t value)
 {
 	if (action == ACT_NONE) {
@@ -108,6 +113,19 @@ void input_engine_step(input_engine_t *e, uint32_t raw, int8_t enc, uint32_t now
 	}
 
 	if (enc != 0) {
+		// HK6B P134: the knob turned while 0 is held (0 + knob = zone): ACT_HK6B_ENC_ZONE instead, and this hold of 0
+		// is used up (long_done: no PRESS on release, no LONG)
+		if (e->zone_chord) {
+			for (uint8_t i = 0; i < e->keymap_len; i++) {
+				const keymap_entry_t *m = &e->keymap[i];
+				input_key_t *k = &e->keys[i];
+				if (m->short_action == ACT_DIGIT_0 && !m->raw_edges && k->down && !k->dtmf) {
+					k->long_done = true;
+					send(emit, ctx, ACT_HK6B_ENC_ZONE, GESTURE_DOWN, enc);
+					return;
+				}
+			}
+		}
 		send(emit, ctx, ACT_ENC_STEP, GESTURE_DOWN, enc);
 	}
 }

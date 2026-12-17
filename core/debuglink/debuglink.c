@@ -10,6 +10,7 @@
 #include "board.h"
 #include "hal_time.h"
 #include "debuglink/debuglink.h"
+#include "hk6b_version.h"	// HK6B P134: VERSION says the HK6B release (hk6b=)
 #include "debuglink/debuglink_proto.h"
 #include "debuglink/debuglink_air.h"
 #include "debuglink/dl_chip.h"
@@ -236,6 +237,7 @@ static size_t cmd_version(uint8_t *out, size_t cap)
 	dl_text_init(&t, (char *)out + 1, cap - 1);
 	dl_text(&t, "proto=%u\nview=%u\n", DL_PROTO_VERSION, DL_VIEW_VERSION);
 	dl_text_kv_str(&t, "git", RFOUNDRY_GIT);
+	dl_text_kv_str(&t, "hk6b", HK6B_VERSION_NAME);	// HK6B P134: the release name the web installer shows
 	if (RFOUNDRY_GIT_TIME != 0u) {
 		dl_text(&t, "git_time=%u\n", (unsigned)RFOUNDRY_GIT_TIME);
 	}

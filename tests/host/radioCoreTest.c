@@ -4090,6 +4090,7 @@ void radio_req_dmr_focus(uint32_t id, bool p)
 void radio_req_dmr_privacy(uint8_t type, uint16_t key) { req(RREQ_DMR_PRIVACY, (int32_t)(((uint32_t)type << 16) | key)); }
 static uint16_t input_long, input_repeat;
 void input_set_timing(uint16_t l, uint16_t r) { input_long = l; input_repeat = r; }
+void input_hk6b_zone_chord(bool on) { (void)on; }	// HK6B P134: 0 + knob = zone (core/input)
 static bool ptt_blocked;
 void input_set_ptt_block(bool b) { ptt_blocked = b; }
 static bool dtmf_blocked;

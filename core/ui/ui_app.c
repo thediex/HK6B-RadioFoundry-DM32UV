@@ -67,6 +67,7 @@ static bool has_quick_key, has_context_key;
 // Long QUICK or long Back unlocks the keys. A radio with neither (side keys only) is never locked by auto lock: only a
 // side key set to key lock could unlock it
 static bool has_unlock_key;
+static bool hk6b_knob_zone;	// HK6B P134 (issue #2): Settings > Keys > 0 + knob = zone (long 0 then opens nothing)
 static int16_t knob_last = -1;	// the volume knob's position last seen, -1 = none since start-up
 static char home_hint[32];
 
@@ -1187,6 +1188,14 @@ bool ui_home_key(const input_event_t *ev)
 #endif
 	bool press = ev->gesture == GESTURE_PRESS;
 	int d = digit_of(ev);
+	// HK6B P134 (issue #2): the knob turned with 0 held (0 + knob = zone): the zone, on a channel; the VFO has none
+	if (ev->action == ACT_HK6B_ENC_ZONE) {
+		if (ui_st.entry)
+			entry_cancel();
+		if (!view->vfo && ev->value != 0)
+			zone_step(ev->value > 0 ? 1 : -1);
+		return true;
+	}
 	if (is_nav(ev)) {
 		if (ui_st.entry)
 			entry_cancel();
@@ -2043,7 +2052,7 @@ void ui_app_init(void)
 	static const uint8_t ui_ids[] = { UI_SET_HINTS, UI_SET_LARGE_TEXT, UI_SET_AUTO_LOCK_S, UI_SET_BRIGHTNESS,
 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
-					  UI_SET_STRIP, UI_SET_HK6B_CLASSIC_HOME, UI_SET_HK6B_SOLID_DIGITS, UI_SET_HK6B_DIGIT_COLOR, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
+					  UI_SET_STRIP, UI_SET_HK6B_CLASSIC_HOME, UI_SET_HK6B_SOLID_DIGITS, UI_SET_HK6B_DIGIT_COLOR, UI_SET_HK6B_KNOB_ZONE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
 					  UI_SET_KNOB_WHEN_LOCKED,
 #if CONFIG_DUAL_WATCH
 					  UI_SET_DUAL_TALK_BACK,
@@ -2153,6 +2162,9 @@ void ui_apply_setting(uint8_t id, int32_t v)
 		break;
 	case UI_SET_HK6B_DIGIT_COLOR:
 		ui_hk6b_digit_set((uint8_t)v);
+		break;
+	case UI_SET_HK6B_KNOB_ZONE:
+		hk6b_knob_zone = v != 0;
 		break;
 	case UI_SET_LANGUAGE:
 		if (!lang_set(lang_find(v)))
@@ -2426,6 +2438,10 @@ void ui_app_key(const input_event_t *ev)
         return;
     }
 #endif
+    // HK6B P134: with 0 + knob = zone on, 0 is the zone key: a long 0 on Home opens nothing
+    if (hk6b_knob_zone && ev->action == ACT_DIGIT_0 && ev->gesture == GESTURE_LONG &&
+        sp == 0 && stack[sp].scr == SCR_HOME && !ui_st.entry)
+        return;
     // HK6B F04I: long zero on Home uses the existing commercial FM entry.
     // The current Speed Dial branch has no stored assignment lookup.
     if (ev->action == ACT_DIGIT_0 && ev->gesture == GESTURE_LONG &&

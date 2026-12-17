@@ -33,6 +33,9 @@ bool input_encoder_stats(hal_encoder_stats_t *st, uint32_t *deferred);
 // Gesture timing (Settings > Keys): the long press threshold and the repeat period in ms, 0 = the defaults above.
 // Clamped to 200..3000 and 40..1000; in effect from the next scan
 void input_set_timing(uint16_t long_ms, uint16_t repeat_ms);
+// HK6B P134: Settings > Keys > 0 + knob = zone. On: the channel knob turned while 0 is held sends ACT_HK6B_ENC_ZONE
+// and that hold of 0 does nothing else. In effect from the next scan
+void input_hk6b_zone_chord(bool on);
 uint16_t input_long_ms(void);		// in effect now
 // PTT while the keys are locked and Settings > Key lock > PTT when locked is off: a PTT press is not handed to the
 // radio core (the UI still gets it, to say why). A release always is, so a transmission never sticks

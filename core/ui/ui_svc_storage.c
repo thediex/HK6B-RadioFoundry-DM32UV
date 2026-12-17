@@ -322,6 +322,8 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_HOME_CLASSIC) != 0;
 	case UI_SET_HK6B_SOLID_DIGITS:
 		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_SOLID_DIGITS) != 0;
+	case UI_SET_HK6B_KNOB_ZONE:
+		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_KNOB_ZONE) != 0;
 	case UI_SET_HK6B_DIGIT_COLOR:
 		return (SETTINGS_FIELD(hk6b_flags) & SETTINGS_HK6B_DIGIT_MASK) >> SETTINGS_HK6B_DIGIT_SHIFT;
 	case UI_SET_UPDOWN_HOME:
@@ -502,8 +504,10 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_HK6B_CLASSIC_HOME:
-	case UI_SET_HK6B_SOLID_DIGITS: {
-		const uint8_t bit = id == UI_SET_HK6B_CLASSIC_HOME ? SETTINGS_HK6B_HOME_CLASSIC : SETTINGS_HK6B_SOLID_DIGITS;
+	case UI_SET_HK6B_SOLID_DIGITS:
+	case UI_SET_HK6B_KNOB_ZONE: {
+		const uint8_t bit = id == UI_SET_HK6B_CLASSIC_HOME ? SETTINGS_HK6B_HOME_CLASSIC :
+				    id == UI_SET_HK6B_KNOB_ZONE ? SETTINGS_HK6B_KNOB_ZONE : SETTINGS_HK6B_SOLID_DIGITS;
 		st = settings_begin();
 		st->hk6b_flags = (uint8_t)(value ? st->hk6b_flags | bit : st->hk6b_flags & ~bit);
 		settings_end(hal_millis());

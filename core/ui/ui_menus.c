@@ -34,6 +34,7 @@
 #include "hostlink/hostlink.h"
 #endif
 #include "rfoundry_about.h"
+#include "hk6b_version.h"	// HK6B P134: the HK6B release name (About, boot screen)
 #if CONFIG_SUPPORT_INFO
 #include "support/image_hash.h"
 #include "support/support_info.h"
@@ -5659,7 +5660,8 @@ static const char *about_text(void)
 	// wider than the display and the release wrapped without its label. A release: its name, then the commit it was
 	// built from; any other build: the commit alone
 	sb_str(&b, TR(ABOUT_BODY_FIRMWARE, "Firmware: "));
-	sb_str(&b, "HK6B\nBased on RadioFoundry\n");
+	// HK6B P134: the HK6B release name, not a bare "HK6B": the commit below (Build) is no version a user can match
+	sb_str(&b, HK6B_VERSION_NAME "\nBased on RadioFoundry\n");
 	if (RFOUNDRY_RELEASE[0] != '\0') {
 		sb_str(&b, TR(ABOUT_BODY_RELEASE, "Release: "));
 		sb_str(&b, RFOUNDRY_RELEASE);
@@ -5907,7 +5909,8 @@ static void bt_draw(void)
 			}
 		}
 	}
-	ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, a, b);
+	// HK6B P134: the HK6B release name; the commit is in Settings > About (Build)
+	ui_draw_splash(board.name, HK6B_VERSION_NAME, a, b);
 }
 
 // A step from the knob (1) or Up / Down: 1 on a knob with end stops, which can't turn far, else 50
@@ -7741,6 +7744,11 @@ static const set_item_t s_keys[] = {
 	NUMBER(TRN(SET_LABEL_LONG_PRESS_TIME, "Long press time"), NULL, UI_SET_LONG_PRESS_MS, 400, 1200, 100, " ms"),
 	NUMBER(TRN(SET_LABEL_KEY_REPEAT, "Key repeat"), NULL, UI_SET_REPEAT_MS, 60, 300, 20, " ms"),
 	LIST(TRN(SET_LABEL_UP_DOWN_ON_HOME, "Up/Down on Home"), NULL, UI_SET_UPDOWN_HOME, v_updown, n_updown),
+#if defined(HK6B_FREQCOPY_DM32)
+	// HK6B P134 (issue #2): named in set_name: "0 + knob = zone" / "0 + perilla = zona"
+	TOGGLE(TRN(SET_LABEL_UP_DOWN_ON_HOME, "Up/Down on Home"), "HK6B knob zero channel zone selector perilla cero canal zona",
+	       UI_SET_HK6B_KNOB_ZONE),
+#endif
 #if CONFIG_KEY_ASSIGN
 #define KEY_ROWS(r) \
 	LIST(TR_NONE, "button programmable", UI_SET_KEY_FIRST + 2 * (r), v_keyfn_press, n_keyfn_press), \
@@ -7881,13 +7889,16 @@ static const char *set_name(const set_item_t *s, bool english)
 	if (s->id == UI_SET_HK6B_BP_KEY_2) return "BP slot 2";
 	if (s->id == UI_SET_HK6B_BP_KEY_3) return "BP slot 3";
 	if (s->id == UI_SET_HK6B_BP_KEY_4) return "BP slot 4";
-	if (s->id == UI_SET_HK6B_CLASSIC_HOME || s->id == UI_SET_HK6B_SOLID_DIGITS || s->id == UI_SET_HK6B_DIGIT_COLOR) {
+	if (s->id == UI_SET_HK6B_CLASSIC_HOME || s->id == UI_SET_HK6B_SOLID_DIGITS || s->id == UI_SET_HK6B_DIGIT_COLOR ||
+	    s->id == UI_SET_HK6B_KNOB_ZONE) {
 		const char *c = lang_code(lang_current());
 		const bool sp = !english && c != NULL && c[0] == 'e' && c[1] == 's';
 		if (s->id == UI_SET_HK6B_DIGIT_COLOR)
 			return sp ? "Color de n\xFAmeros" : "Digit color";
 		if (s->id == UI_SET_HK6B_SOLID_DIGITS)
 			return sp ? "N\xFAmeros s\xF3lidos" : "Solid digits";
+		if (s->id == UI_SET_HK6B_KNOB_ZONE)
+			return sp ? "0 + perilla = zona" : "0 + knob = zone";
 		return sp ? "Inicio cl\xE1sico" : "Classic Home";
 	}
 #if CONFIG_KEY_ASSIGN
